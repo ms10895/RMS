@@ -1,7 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BarChart3,
+  CheckCircle2,
+  Database,
   FileText,
+  LogIn,
   Package,
   Receipt,
   Settings,
@@ -14,8 +17,14 @@ import {
 import { DEMO_LOW_STOCK, DEMO_MENU_ITEMS, RESTAURANT_INFO } from '../data/demoData';
 import { formatPKR } from '../lib/currency';
 import { ROLE_LABELS } from '../lib/permissions';
+import {
+  fetchSeededCounts,
+  seedInitialRestaurantData,
+  type SeedSummary,
+} from '../lib/seedDatabase';
 import { useRmsStore } from '../store/useRmsStore';
 import type { ModuleRoute, UserRole } from '../types/rms';
+import { useFirebase } from './FirebaseProvider';
 import { Button, Card, StatusTag } from './ui/Primitives';
 
 const MODULE_INFO: Record<
@@ -97,8 +106,46 @@ const MODULE_INFO: Record<
 export const SharedModuleView: React.FC<{
   route: Exclude<ModuleRoute, 'owner' | 'floor' | 'waiter' | 'kitchen' | 'pos'>;
 }> = ({ route }) => {
-  const { setActiveRoute } = useRmsStore();
+  const { setActiveRoute, pushToast } = useRmsStore();
+  const { firebaseUser, dbSeeded, refreshSeedStatus, signInWithGoogle } = useFirebase();
+  const [seeding, setSeeding] = useState(false);
+  const [counts, setCounts] = useState<Omit<SeedSummary, 'alreadySeeded'> | null>(null);
   const info = MODULE_INFO[route];
+
+  useEffect(() => {
+    if (route === 'settings' && firebaseUser && dbSeeded) {
+      fetchSeededCounts()
+        .then(setCounts)
+        .catch(() => setCounts(null));
+    }
+  }, [route, firebaseUser, dbSeeded]);
+
+  const handleSeedDatabase = async () => {
+    setSeeding(true);
+    try {
+      const summary = await seedInitialRestaurantData();
+      setCounts({
+        restaurantCount: summary.restaurantCount,
+        tableCount: summary.tableCount,
+        menuCount: summary.menuCount,
+        ingredientCount: summary.ingredientCount,
+      });
+      await refreshSeedStatus();
+      pushToast({
+        title: summary.alreadySeeded ? 'Database Already Seeded' : 'Database Seeded',
+        description: `Verified ${summary.tableCount} tables, ${summary.menuCount} menu items, and ${summary.ingredientCount} ingredients.`,
+        variant: 'success',
+      });
+    } catch (error) {
+      pushToast({
+        title: 'Seed Failed',
+        description: error instanceof Error ? error.message : 'Unable to seed database.',
+        variant: 'error',
+      });
+    } finally {
+      setSeeding(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -176,26 +223,96 @@ export const SharedModuleView: React.FC<{
       )}
 
       {route === 'settings' && (
-        <Card className="p-6 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-          <div>
-            <p className="text-neutral-500">Restaurant Name</p>
-            <p className="text-sm font-bold mt-0.5">{RESTAURANT_INFO.name}</p>
-          </div>
-          <div>
-            <p className="text-neutral-500">Default Currency & Locale</p>
-            <p className="text-sm font-bold mt-0.5">PKR — Pakistani Rupee (Rs.) · en-PK</p>
-          </div>
-          <div>
-            <p className="text-neutral-500">Tax & Service Charge</p>
-            <p className="text-sm font-bold mt-0.5">
-              GST {RESTAURANT_INFO.taxPercent}% · Service {RESTAURANT_INFO.serviceChargePercent}%
-            </p>
-          </div>
-          <div>
-            <p className="text-neutral-500">Address</p>
-            <p className="text-sm font-bold mt-0.5">{RESTAURANT_INFO.address}</p>
-          </div>
-        </Card>
+        <div className="space-y-6">
+          <Card className="p-6 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div>
+              <p className="text-neutral-500">Restaurant Name</p>
+              <p className="text-sm font-bold mt-0.5">{RESTAURANT_INFO.name}</p>
+            </div>
+            <div>
+              <p className="text-neutral-500">Default Currency & Locale</p>
+              <p className="text-sm font-bold mt-0.5">PKR — Pakistani Rupee (Rs.) · en-PK</p>
+            </div>
+            <div>
+              <p className="text-neutral-500">Tax & Service Charge</p>
+              <p className="text-sm font-bold mt-0.5">
+                GST {RESTAURANT_INFO.taxPercent}% · Service {RESTAURANT_INFO.serviceChargePercent}%
+              </p>
+            </div>
+            <div>
+              <p className="text-neutral-500">Address</p>
+              <p className="text-sm font-bold mt-0.5">{RESTAURANT_INFO.address}</p>
+            </div>
+          </Card>
+
+          <Card className="p-6 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-1">
+                <h3 className="text-base font-bold font-display flex items-center gap-2">
+                  <Database className="w-4 h-4 text-[#FF6B00]" />
+                  <span>Database & Initial Seed Data (Phase 2)</span>
+                </h3>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                  Initialize Firestore with Ember & Saffron restaurant config, 12 tables, 11 PKR menu items, and inventory records.
+                </p>
+              </div>
+              {dbSeeded ? (
+                <StatusTag
+                  tone="emerald"
+                  label="Seeded & Connected"
+                  icon={<CheckCircle2 className="w-3.5 h-3.5" />}
+                />
+              ) : (
+                <StatusTag tone="amber" label="Awaiting Initialization" />
+              )}
+            </div>
+
+            {counts && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                <div className="p-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
+                  <span className="text-[11px] text-neutral-500">Restaurants</span>
+                  <p className="text-lg font-bold font-mono-tabular">{counts.restaurantCount}</p>
+                </div>
+                <div className="p-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
+                  <span className="text-[11px] text-neutral-500">Tables</span>
+                  <p className="text-lg font-bold font-mono-tabular">{counts.tableCount}</p>
+                </div>
+                <div className="p-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
+                  <span className="text-[11px] text-neutral-500">Menu Items</span>
+                  <p className="text-lg font-bold font-mono-tabular">{counts.menuCount}</p>
+                </div>
+                <div className="p-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
+                  <span className="text-[11px] text-neutral-500">Ingredients</span>
+                  <p className="text-lg font-bold font-mono-tabular">{counts.ingredientCount}</p>
+                </div>
+              </div>
+            )}
+
+            <div className="pt-2 flex flex-wrap items-center gap-3">
+              {!firebaseUser ? (
+                <Button variant="primary" onClick={() => void signInWithGoogle()}>
+                  <LogIn className="w-4 h-4" />
+                  <span>Sign In with Google to Initialize Database</span>
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  disabled={seeding}
+                  onClick={() => void handleSeedDatabase()}
+                >
+                  <Database className="w-4 h-4" />
+                  <span>
+                    {seeding
+                      ? 'Seeding Database...'
+                      : dbSeeded
+                        ? 'Verify Seeded Records'
+                        : 'Initialize & Seed Restaurant Data'}
+                  </span>
+                </Button>
+              )}
+            </div>
+          </Card>
+        </div>
       )}
 
       {route === 'users-roles' && (

@@ -80,6 +80,10 @@ interface RmsState {
   dismissToast: (id: string) => void;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
+  hydrateFromDatabase: (
+    dbTables: Partial<RestaurantTable>[],
+    dbMenuItems: Partial<MenuItem>[]
+  ) => void;
 
   // Floor Actions (Demo)
   selectTable: (tableId: string | null) => void;
@@ -188,6 +192,24 @@ export const useRmsStore = create<RmsState>((set, get) => ({
   markAllNotificationsRead: () =>
     set((s) => ({
       notifications: s.notifications.map((n) => ({ ...n, read: true })),
+    })),
+
+  hydrateFromDatabase: (dbTables, dbMenuItems) =>
+    set((s) => ({
+      tables:
+        dbTables.length > 0
+          ? s.tables.map((local) => {
+              const remote = dbTables.find((t) => t.id === local.id);
+              return remote ? { ...local, ...remote } : local;
+            })
+          : s.tables,
+      menuItems:
+        dbMenuItems.length > 0
+          ? s.menuItems.map((local) => {
+              const remote = dbMenuItems.find((m) => m.id === local.id);
+              return remote ? { ...local, ...remote } : local;
+            })
+          : s.menuItems,
     })),
 
   selectTable: (tableId) => set({ selectedTableId: tableId }),
