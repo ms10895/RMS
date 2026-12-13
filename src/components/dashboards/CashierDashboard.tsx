@@ -1,0 +1,723 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Banknote,
+  CreditCard,
+  Landmark,
+  PauseCircle,
+  PlayCircle,
+  Plus,
+  Printer,
+  Receipt,
+  Search,
+  ShieldAlert,
+  Smartphone,
+  Trash2,
+  Wallet,
+} from 'lucide-react';
+import { RESTAURANT_INFO } from '../../data/demoData';
+import { calculateBillBreakdown, formatPKR } from '../../lib/currency';
+import { cn } from '../../lib/utils';
+import { useRmsStore } from '../../store/useRmsStore';
+import type { PaymentMethod } from '../../types/rms';
+import { Button, Card, EmptyState, ModalDialog, StatusTag } from '../ui/Primitives';
+
+const PAYMENT_METHODS: {
+  id: PaymentMethod;
+  label: string;
+  icon: React.ReactNode;
+}[] = [
+  { id: 'CASH', label: 'Cash', icon: <Banknote className="w-4 h-4" /> },
+  { id: 'CARD', label: 'Debit / Credit Card', icon: <CreditCard className="w-4 h-4" /> },
+  { id: 'BANK_TRANSFER', label: 'Bank Transfer', icon: <Landmark className="w-4 h-4" /> },
+  { id: 'DIGITAL_WALLET', label: 'JazzCash / Easypaisa', icon: <Smartphone className="w-4 h-4" /> },
+];
+
+export const CashierDashboard: React.FC = () => {
+  const {
+    orders,
+    payments,
+    cashSession,
+    posActiveOrderId,
+    setPosActiveOrder,
+    applyOrderDiscount,
+    holdOrResumeOrder,
+    recordDemoPayment,
+    pushToast,
+  } = useRmsStore();
+
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'HELD' | 'PAID'>('ACTIVE');
+  const [selectedMethod, setSelectedMethod] = useState<PaymentMethod>('CASH');
+  const [paymentAmountInput, setPaymentAmountInput] = useState<string>('');
+  const [paymentRef, setPaymentRef] = useState('');
+  const [splitLines, setSplitLines] = useState<
+    { id: string; method: PaymentMethod; amountRs: number; reference?: string }[]
+  >([]);
+
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
+  const [drawerModalOpen, setDrawerModalOpen] = useState(false);
+  const [voidModalOpen, setVoidModalOpen] = useState(false);
+  const [voidReason, setVoidReason] = useState('');
+  const [actualClosingCash, setActualClosingCash] = useState('70000');
+
+  const filteredOrders = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return orders.filter((o) => {
+      const statusOk =
+        statusFilter === 'ACTIVE'
+          ? o.status === 'OPEN' || o.status === 'BILLING'
+          : o.status === statusFilter;
+      const searchOk =
+        !q ||
+        o.orderNumber.toLowerCase().includes(q) ||
+        (o.tableNumber ?? '').toLowerCase().includes(q) ||
+        (o.invoiceNumber ?? '').toLowerCase().includes(q);
+      return statusOk && searchOk;
+    });
+  }, [orders, statusFilter, search]);
+
+  const activeOrder = orders.find((o) => o.id === posActiveOrderId) ?? filteredOrders[0] ?? orders[0];
+
+  const breakdown = useMemo(() => {
+    if (!activeOrder) return null;
+    return calculateBillBreakdown(
+      activeOrder.items,
+      activeOrder.discountPercent,
+      activeOrder.taxPercent,
+      activeOrder.serviceChargePercent
+    );
+  }, [activeOrder]);
+
+  const remainingBalanceRs = breakdown
+    ? Math.max(0, breakdown.grandTotalRs - (activeOrder?.paidAmountRs ?? 0))
+    : 0;
+
+  const splitSumRs = splitLines.reduce((acc, s) => acc + s.amountRs, 0);
+  const effectivePayAmount =
+    splitLines.length > 0
+      ? splitSumRs
+      : Number(paymentAmountInput || remainingBalanceRs);
+
+  const handleAddSplitLine = () => {
+    const amt = Math.round(Number(paymentAmountInput));
+    if (!amt || amt <= 0) return;
+    setSplitLines((prev) => [
+      ...prev,
+      {
+        id: `sp-${Date.now()}`,
+        method: selectedMethod,
+        amountRs: amt,
+        reference: paymentRef.trim() || undefined,
+      },
+    ]);
+    setPaymentAmountInput('');
+    setPaymentRef('');
+  };
+
+  const handleCompletePayment = () => {
+    if (!activeOrder || remainingBalanceRs <= 0) return;
+    const splitsToSubmit =
+      splitLines.length > 0
+        ? splitLines.map((s) => ({
+            method: s.method,
+            amountRs: s.amountRs,
+            reference: s.reference,
+          }))
+        : [
+            {
+              method: selectedMethod,
+              amountRs: Math.min(remainingBalanceRs, Math.round(Number(paymentAmountInput) || remainingBalanceRs)),
+              reference: paymentRef.trim() || undefined,
+            },
+          ];
+
+    recordDemoPayment({
+      orderId: activeOrder.id,
+      splits: splitsToSubmit,
+      cashierName: cashSession.cashierName,
+    });
+    setSplitLines([]);
+    setPaymentAmountInput('');
+    setPaymentRef('');
+  };
+
+  const expectedCashRs =
+    cashSession.openingBalanceRs +
+    cashSession.cashReceivedRs -
+    cashSession.cashPaidOutRs;
+  const cashDifferenceRs = (Number(actualClosingCash) || 0) - expectedCashRs;
+
+  return (
+    <div className="space-y-6">
+      {/* Top Action Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-neutral-200/70 dark:bg-[#111111] border border-neutral-200 dark:border-neutral-800">
+          {(['ACTIVE', 'HELD', 'PAID'] as const).map((tab) => (
+            <button
+              key={tab}
+              onClick={() => setStatusFilter(tab)}
+              className={cn(
+                'px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap',
+                statusFilter === tab
+                  ? 'bg-[#FF6B00] text-white'
+                  : 'text-neutral-600 dark:text-neutral-400 hover:text-[#0A0A0A] dark:hover:text-white'
+              )}
+            >
+              {tab === 'ACTIVE' ? 'Open & Billing' : tab === 'HELD' ? 'Held Bills' : 'Settled'}
+            </button>
+          ))}
+        </div>
+
+        <Button variant="outline" onClick={() => setDrawerModalOpen(true)}>
+          <Wallet className="w-4 h-4 text-[#FF6B00]" />
+          <span>Shift Cash Drawer · Expected {formatPKR(expectedCashRs)}</span>
+        </Button>
+      </div>
+
+      {/* Main Split: Orders Queue (4 cols) + Billing Terminal (8 cols) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        {/* Left Orders Queue */}
+        <Card className="xl:col-span-4 p-4 space-y-4">
+          <div className="relative">
+            <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search table, ORD-#, INV-#..."
+              className="w-full h-10 pl-9 pr-3 rounded-xl text-xs bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800 text-[#0A0A0A] dark:text-white focus:outline-none focus:border-[#FF6B00]"
+            />
+          </div>
+
+          <div className="space-y-2.5 max-h-[560px] overflow-y-auto pr-1">
+            {filteredOrders.length === 0 ? (
+              <EmptyState
+                icon={<Receipt className="w-5 h-5" />}
+                title="No matching bills"
+                description="No orders match this status or search filter."
+              />
+            ) : (
+              filteredOrders.map((ord) => {
+                const bill = calculateBillBreakdown(
+                  ord.items,
+                  ord.discountPercent,
+                  ord.taxPercent,
+                  ord.serviceChargePercent
+                );
+                const bal = Math.max(0, bill.grandTotalRs - ord.paidAmountRs);
+                const selected = activeOrder?.id === ord.id;
+                return (
+                  <button
+                    key={ord.id}
+                    onClick={() => {
+                      setPosActiveOrder(ord.id);
+                      setSplitLines([]);
+                      setPaymentAmountInput('');
+                    }}
+                    className={cn(
+                      'w-full p-4 rounded-xl border text-left transition-all cursor-pointer',
+                      selected
+                        ? 'border-[#FF6B00] bg-[#FFF0E5]/50 dark:bg-[#FF6B00]/10'
+                        : 'border-neutral-200 dark:border-neutral-800 hover:border-[#FF6B00]/40 bg-[#F8F8F8]/60 dark:bg-[#161616]'
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold font-display text-[#0A0A0A] dark:text-white">
+                        {ord.tableNumber ?? ord.orderType} · {ord.orderNumber}
+                      </span>
+                      <StatusTag
+                        tone={
+                          ord.status === 'PAID'
+                            ? 'emerald'
+                            : ord.status === 'BILLING'
+                              ? 'amber'
+                              : ord.status === 'HELD'
+                                ? 'neutral'
+                                : 'orange'
+                        }
+                        label={ord.status}
+                      />
+                    </div>
+                    <div className="mt-2 flex items-center justify-between text-xs text-neutral-500 dark:text-neutral-400">
+                      <span>{ord.invoiceNumber}</span>
+                      <span className="font-mono-tabular font-bold text-[#0A0A0A] dark:text-white">
+                        {bal > 0 ? `Due ${formatPKR(bal)}` : `Paid ${formatPKR(bill.grandTotalRs)}`}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </Card>
+
+        {/* Right Billing & Payment Terminal */}
+        {activeOrder && breakdown ? (
+          <div className="xl:col-span-8 grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Invoice Breakdown */}
+            <Card className="lg:col-span-7 p-6 space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-neutral-200 dark:border-neutral-800">
+                <div>
+                  <p className="text-xs font-mono-tabular text-[#FF6B00]">
+                    {activeOrder.invoiceNumber}
+                  </p>
+                  <h2 className="text-xl font-extrabold font-display text-[#0A0A0A] dark:text-white">
+                    {activeOrder.tableNumber ?? activeOrder.orderType} — {activeOrder.orderNumber}
+                  </h2>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                    Waiter: {activeOrder.waiterName} · {activeOrder.guestCount} guests ·{' '}
+                    {activeOrder.createdAt}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => holdOrResumeOrder(activeOrder.id)}
+                  >
+                    {activeOrder.status === 'HELD' ? (
+                      <>
+                        <PlayCircle className="w-3.5 h-3.5" />
+                        <span>Resume</span>
+                      </>
+                    ) : (
+                      <>
+                        <PauseCircle className="w-3.5 h-3.5" />
+                        <span>Hold Bill</span>
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setReceiptModalOpen(true)}
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Invoice</span>
+                  </Button>
+                </div>
+              </div>
+
+              {/* Line Items Table */}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-neutral-200 dark:border-neutral-800 text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                      <th className="py-2 pr-3">Item</th>
+                      <th className="py-2 px-2 text-right">Qty</th>
+                      <th className="py-2 pl-2 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/80 text-xs">
+                    {activeOrder.items.map((item) => {
+                      const modSum = item.modifiers.reduce((s, m) => s + m.priceRs, 0);
+                      const total = (item.unitPriceRs + modSum) * item.quantity;
+                      return (
+                        <tr key={item.id}>
+                          <td className="py-2.5 pr-3">
+                            <span className="font-semibold text-[#0A0A0A] dark:text-white">
+                              {item.name}
+                            </span>
+                            {item.variantName && (
+                              <span className="block text-[11px] text-neutral-500">
+                                {item.variantName}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono-tabular">
+                            {item.quantity}
+                          </td>
+                          <td className="py-2.5 pl-2 text-right font-mono-tabular font-semibold text-[#0A0A0A] dark:text-white">
+                            {formatPKR(total)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Discount Selector */}
+              <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-neutral-600 dark:text-neutral-300">
+                  Authorized Discount
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {[0, 5, 10, 15].map((pct) => (
+                    <button
+                      key={pct}
+                      onClick={() => applyOrderDiscount(activeOrder.id, pct)}
+                      className={cn(
+                        'px-2.5 py-1 rounded-lg text-xs font-mono-tabular font-semibold border cursor-pointer transition-colors',
+                        activeOrder.discountPercent === pct
+                          ? 'bg-[#FF6B00] text-white border-transparent'
+                          : 'border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300'
+                      )}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Financial Summary */}
+              <div className="p-4 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C] space-y-2 text-xs">
+                <div className="flex justify-between text-neutral-600 dark:text-neutral-400">
+                  <span>Subtotal</span>
+                  <span className="font-mono-tabular">{formatPKR(breakdown.subtotalRs)}</span>
+                </div>
+                {breakdown.discountRs > 0 && (
+                  <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
+                    <span>Discount ({activeOrder.discountPercent}%)</span>
+                    <span className="font-mono-tabular">-{formatPKR(breakdown.discountRs)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-neutral-600 dark:text-neutral-400">
+                  <span>GST ({activeOrder.taxPercent}%)</span>
+                  <span className="font-mono-tabular">{formatPKR(breakdown.taxRs)}</span>
+                </div>
+                <div className="flex justify-between text-neutral-600 dark:text-neutral-400">
+                  <span>Service Charge ({activeOrder.serviceChargePercent}%)</span>
+                  <span className="font-mono-tabular">
+                    {formatPKR(breakdown.serviceChargeRs)}
+                  </span>
+                </div>
+                <div className="pt-2 border-t border-neutral-200 dark:border-neutral-700 flex justify-between text-sm font-bold text-[#0A0A0A] dark:text-white">
+                  <span>Grand Total</span>
+                  <span className="font-mono-tabular">{formatPKR(breakdown.grandTotalRs)}</span>
+                </div>
+                {activeOrder.paidAmountRs > 0 && (
+                  <div className="flex justify-between text-emerald-600 dark:text-emerald-400 font-semibold">
+                    <span>Paid So Far</span>
+                    <span className="font-mono-tabular">
+                      -{formatPKR(activeOrder.paidAmountRs)}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between text-base font-extrabold text-[#FF6B00] pt-1">
+                  <span>Balance Due</span>
+                  <span className="font-mono-tabular">{formatPKR(remainingBalanceRs)}</span>
+                </div>
+              </div>
+            </Card>
+
+            {/* Payment Processing Panel */}
+            <Card className="lg:col-span-5 p-6 space-y-5">
+              <div>
+                <h3 className="text-base font-bold font-display text-[#0A0A0A] dark:text-white">
+                  Settle Payment
+                </h3>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                  Supports full, partial, and multi-method split payments
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                {PAYMENT_METHODS.map((pm) => {
+                  const active = selectedMethod === pm.id;
+                  return (
+                    <button
+                      key={pm.id}
+                      onClick={() => setSelectedMethod(pm.id)}
+                      className={cn(
+                        'p-3 rounded-xl border text-left flex items-center gap-2 text-xs font-semibold cursor-pointer transition-colors',
+                        active
+                          ? 'border-[#FF6B00] bg-[#FFF0E5]/60 dark:bg-[#FF6B00]/15 text-[#FF6B00]'
+                          : 'border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300'
+                      )}
+                    >
+                      {pm.icon}
+                      <span className="truncate">{pm.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1">
+                    Amount (PKR)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      value={paymentAmountInput}
+                      onChange={(e) => setPaymentAmountInput(e.target.value)}
+                      placeholder={String(remainingBalanceRs)}
+                      className="flex-1 h-10 px-3 rounded-xl text-sm font-mono-tabular bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800 text-[#0A0A0A] dark:text-white focus:outline-none focus:border-[#FF6B00]"
+                    />
+                    <Button variant="outline" size="md" onClick={handleAddSplitLine}>
+                      <Plus className="w-4 h-4" />
+                      <span>Split</span>
+                    </Button>
+                  </div>
+                </div>
+
+                {selectedMethod !== 'CASH' && (
+                  <div>
+                    <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1">
+                      Transaction / Auth Reference
+                    </label>
+                    <input
+                      type="text"
+                      value={paymentRef}
+                      onChange={(e) => setPaymentRef(e.target.value)}
+                      placeholder="e.g. VISA-4419 or IBFT Ref"
+                      className="w-full h-10 px-3 rounded-xl text-xs bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800 text-[#0A0A0A] dark:text-white focus:outline-none focus:border-[#FF6B00]"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Split Payment Lines */}
+              {splitLines.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-neutral-200 dark:border-neutral-800">
+                  <p className="text-xs font-semibold text-neutral-600 dark:text-neutral-300">
+                    Split Tender Breakdown
+                  </p>
+                  {splitLines.map((sp) => (
+                    <div
+                      key={sp.id}
+                      className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C] text-xs"
+                    >
+                      <span>{sp.method}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono-tabular font-bold">
+                          {formatPKR(sp.amountRs)}
+                        </span>
+                        <button
+                          onClick={() =>
+                            setSplitLines((prev) => prev.filter((x) => x.id !== sp.id))
+                          }
+                          className="text-neutral-400 hover:text-red-500 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="space-y-2.5 pt-2">
+                <Button
+                  variant="primary"
+                  size="lg"
+                  className="w-full"
+                  disabled={remainingBalanceRs <= 0 || effectivePayAmount <= 0}
+                  onClick={handleCompletePayment}
+                >
+                  <span>
+                    {remainingBalanceRs <= 0
+                      ? 'Order Settled'
+                      : `Complete Payment · ${formatPKR(Math.min(remainingBalanceRs, effectivePayAmount))}`}
+                  </span>
+                </Button>
+
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="w-full text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+                  onClick={() => setVoidModalOpen(true)}
+                >
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  <span>Void / Refund (Manager Auth)</span>
+                </Button>
+              </div>
+
+              {/* Recent Payments Mini Ledger */}
+              <div className="pt-4 border-t border-neutral-200 dark:border-neutral-800 space-y-2">
+                <p className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
+                  Recent Shift Transactions
+                </p>
+                <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                  {payments.slice(0, 4).map((p) => (
+                    <div
+                      key={p.id}
+                      className="flex items-center justify-between text-xs py-1"
+                    >
+                      <span className="text-neutral-600 dark:text-neutral-300 truncate">
+                        {p.tableNumber} · {p.method}
+                      </span>
+                      <span className="font-mono-tabular font-semibold text-[#0A0A0A] dark:text-white">
+                        {formatPKR(p.amountRs)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </Card>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Thermal & A4 Receipt Preview Modal */}
+      <ModalDialog
+        open={receiptModalOpen}
+        onClose={() => setReceiptModalOpen(false)}
+        title="Invoice & Thermal Receipt Preview"
+        subtitle="Formatted for 80mm thermal printer or A4 PDF export"
+      >
+        {activeOrder && breakdown && (
+          <div className="space-y-4">
+            <div className="p-5 rounded-xl bg-white text-[#0A0A0A] border border-neutral-200 font-mono-tabular text-xs space-y-3">
+              <div className="text-center border-b border-dashed border-neutral-300 pb-3">
+                <p className="text-sm font-bold">{RESTAURANT_INFO.name}</p>
+                <p>{RESTAURANT_INFO.address}</p>
+                <p>
+                  {RESTAURANT_INFO.phone} · {RESTAURANT_INFO.ntn}
+                </p>
+              </div>
+              <div className="flex justify-between">
+                <span>Inv: {activeOrder.invoiceNumber}</span>
+                <span>Table: {activeOrder.tableNumber}</span>
+              </div>
+              <div className="border-y border-dashed border-neutral-300 py-2 space-y-1">
+                {activeOrder.items.map((it) => (
+                  <div key={it.id} className="flex justify-between">
+                    <span>
+                      {it.quantity}x {it.name}
+                    </span>
+                    <span>{formatPKR(it.unitPriceRs * it.quantity)}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-1">
+                <div className="flex justify-between">
+                  <span>Subtotal</span>
+                  <span>{formatPKR(breakdown.subtotalRs)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>GST ({activeOrder.taxPercent}%)</span>
+                  <span>{formatPKR(breakdown.taxRs)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Service ({activeOrder.serviceChargePercent}%)</span>
+                  <span>{formatPKR(breakdown.serviceChargeRs)}</span>
+                </div>
+                <div className="flex justify-between font-bold text-sm pt-1 border-t border-neutral-300">
+                  <span>GRAND TOTAL</span>
+                  <span>{formatPKR(breakdown.grandTotalRs)}</span>
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setReceiptModalOpen(false)}>
+                Close
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  window.print();
+                }}
+              >
+                <Printer className="w-4 h-4" />
+                <span>Print Receipt</span>
+              </Button>
+            </div>
+          </div>
+        )}
+      </ModalDialog>
+
+      {/* Cash Drawer Shift Closing Modal */}
+      <ModalDialog
+        open={drawerModalOpen}
+        onClose={() => setDrawerModalOpen(false)}
+        title="Cashier Shift Cash Management"
+        subtitle={`${cashSession.sessionId} · Opened ${cashSession.openedAt} by ${cashSession.cashierName}`}
+      >
+        <div className="space-y-4 text-xs">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="p-3.5 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
+              <span className="text-neutral-500">Opening Float</span>
+              <p className="text-base font-bold font-mono-tabular mt-1">
+                {formatPKR(cashSession.openingBalanceRs)}
+              </p>
+            </div>
+            <div className="p-3.5 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
+              <span className="text-neutral-500">Cash Received</span>
+              <p className="text-base font-bold font-mono-tabular text-emerald-600 mt-1">
+                +{formatPKR(cashSession.cashReceivedRs)}
+              </p>
+            </div>
+            <div className="p-3.5 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
+              <span className="text-neutral-500">Cash Paid Out</span>
+              <p className="text-base font-bold font-mono-tabular text-red-500 mt-1">
+                -{formatPKR(cashSession.cashPaidOutRs)}
+              </p>
+            </div>
+            <div className="p-3.5 rounded-xl bg-[#FFF0E5] dark:bg-[#FF6B00]/15">
+              <span className="text-[#C84E00] dark:text-[#FF8C32]">Expected Cash</span>
+              <p className="text-base font-bold font-mono-tabular text-[#FF6B00] mt-1">
+                {formatPKR(expectedCashRs)}
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="font-semibold text-neutral-600 dark:text-neutral-300">
+              Actual Counted Closing Cash (PKR)
+            </label>
+            <input
+              type="number"
+              value={actualClosingCash}
+              onChange={(e) => setActualClosingCash(e.target.value)}
+              className="w-full h-10 px-3 rounded-xl font-mono-tabular text-sm bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
+            />
+            <p className="font-mono-tabular">
+              Variance:{' '}
+              <span
+                className={
+                  cashDifferenceRs === 0
+                    ? 'text-emerald-600 font-bold'
+                    : 'text-[#FF6B00] font-bold'
+                }
+              >
+                {formatPKR(cashDifferenceRs)}
+              </span>
+            </p>
+          </div>
+        </div>
+      </ModalDialog>
+
+      {/* Void / Refund Authorization Modal */}
+      <ModalDialog
+        open={voidModalOpen}
+        onClose={() => setVoidModalOpen(false)}
+        title="Manager Void / Refund Authorization"
+        subtitle="Audit-logged action (enforced server-side in Phase 8)"
+      >
+        <div className="space-y-4">
+          <input
+            type="text"
+            value={voidReason}
+            onChange={(e) => setVoidReason(e.target.value)}
+            placeholder="Enter reason for void or refund..."
+            className="w-full h-10 px-3 rounded-xl text-xs bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setVoidModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setVoidModalOpen(false);
+                setVoidReason('');
+                pushToast({
+                  title: 'Void Request Logged (Demo)',
+                  description: 'Full transactional void & refund workflow arrives in Phase 8.',
+                  variant: 'info',
+                });
+              }}
+            >
+              Confirm Void Request
+            </Button>
+          </div>
+        </div>
+      </ModalDialog>
+    </div>
+  );
+};
