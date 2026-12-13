@@ -4,9 +4,9 @@ import {
   CheckCircle2,
   Database,
   FileText,
-  LogIn,
   Package,
   Receipt,
+  RotateCcw,
   Settings,
   ShieldCheck,
   Truck,
@@ -17,15 +17,22 @@ import {
 import { DEMO_LOW_STOCK, DEMO_MENU_ITEMS, RESTAURANT_INFO } from '../data/demoData';
 import { formatPKR } from '../lib/currency';
 import { ROLE_LABELS } from '../lib/permissions';
-import {
-  fetchSeededCounts,
-  seedInitialRestaurantData,
-  type SeedSummary,
-} from '../lib/seedDatabase';
 import { useRmsStore } from '../store/useRmsStore';
 import type { ModuleRoute, UserRole } from '../types/rms';
-import { useFirebase } from './FirebaseProvider';
 import { Button, Card, StatusTag } from './ui/Primitives';
+
+interface LocalDbStatus {
+  dbPath: string;
+  seeded: boolean;
+  restaurants: number;
+  tables: number;
+  products: number;
+  orders: number;
+  kitchenTickets: number;
+  payments: number;
+  ingredients: number;
+  users: number;
+}
 
 const MODULE_INFO: Record<
   Exclude<ModuleRoute, 'owner' | 'floor' | 'waiter' | 'kitchen' | 'pos'>,
@@ -91,7 +98,7 @@ const MODULE_INFO: Record<
     title: 'Restaurant & Tax Configuration',
     phase: 'Phase 2',
     description:
-      'Configure restaurant profile, branch details, PKR currency formatting, GST %, and service charges.',
+      'Configure restaurant profile, branch details, PKR currency formatting, GST %, and local SQLite database seeding.',
     icon: <Settings className="w-5 h-5" />,
   },
   'audit-logs': {
@@ -106,40 +113,52 @@ const MODULE_INFO: Record<
 export const SharedModuleView: React.FC<{
   route: Exclude<ModuleRoute, 'owner' | 'floor' | 'waiter' | 'kitchen' | 'pos'>;
 }> = ({ route }) => {
-  const { setActiveRoute, pushToast } = useRmsStore();
-  const { firebaseUser, dbSeeded, refreshSeedStatus, signInWithGoogle } = useFirebase();
+  const { setActiveRoute, fetchBootstrap, pushToast } = useRmsStore();
   const [seeding, setSeeding] = useState(false);
-  const [counts, setCounts] = useState<Omit<SeedSummary, 'alreadySeeded'> | null>(null);
+  const [dbStatus, setDbStatus] = useState<LocalDbStatus | null>(null);
   const info = MODULE_INFO[route];
 
-  useEffect(() => {
-    if (route === 'settings' && firebaseUser && dbSeeded) {
-      fetchSeededCounts()
-        .then(setCounts)
-        .catch(() => setCounts(null));
+  const loadDbStatus = async () => {
+    try {
+      const res = await fetch('/api/db/status');
+      if (res.ok) {
+        const data = (await res.json()) as LocalDbStatus;
+        setDbStatus(data);
+      }
+    } catch {
+      // Ignore if offline
     }
-  }, [route, firebaseUser, dbSeeded]);
+  };
 
-  const handleSeedDatabase = async () => {
+  useEffect(() => {
+    if (route === 'settings') {
+      void loadDbStatus();
+    }
+  }, [route]);
+
+  const handleSeed = async (reset = false) => {
     setSeeding(true);
     try {
-      const summary = await seedInitialRestaurantData();
-      setCounts({
-        restaurantCount: summary.restaurantCount,
-        tableCount: summary.tableCount,
-        menuCount: summary.menuCount,
-        ingredientCount: summary.ingredientCount,
+      const res = await fetch('/api/db/seed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reset }),
       });
-      await refreshSeedStatus();
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to seed local database');
+      }
+      setDbStatus(data.status);
+      await fetchBootstrap();
       pushToast({
-        title: summary.alreadySeeded ? 'Database Already Seeded' : 'Database Seeded',
-        description: `Verified ${summary.tableCount} tables, ${summary.menuCount} menu items, and ${summary.ingredientCount} ingredients.`,
+        title: reset ? 'Local Database Reset & Seeded' : 'Local Database Verified',
+        description: `SQLite records ready: ${data.status.tables} tables, ${data.status.products} dishes, ${data.status.orders} orders.`,
         variant: 'success',
       });
     } catch (error) {
       pushToast({
-        title: 'Seed Failed',
-        description: error instanceof Error ? error.message : 'Unable to seed database.',
+        title: 'Database Action Failed',
+        description: error instanceof Error ? error.message : 'Unable to reach local server.',
         variant: 'error',
       });
     } finally {
@@ -167,7 +186,7 @@ export const SharedModuleView: React.FC<{
       {route === 'menu' && (
         <Card className="p-6">
           <h3 className="text-base font-bold font-display mb-4">
-            Current Demo Catalog Preview ({DEMO_MENU_ITEMS.length} Dishes)
+            Catalog Preview ({DEMO_MENU_ITEMS.length} Dishes)
           </h3>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -250,66 +269,61 @@ export const SharedModuleView: React.FC<{
               <div className="space-y-1">
                 <h3 className="text-base font-bold font-display flex items-center gap-2">
                   <Database className="w-4 h-4 text-[#FF6B00]" />
-                  <span>Database & Initial Seed Data (Phase 2)</span>
+                  <span>Local SQLite Database & Seed Data (Phase 2)</span>
                 </h3>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                  Initialize Firestore with Ember & Saffron restaurant config, 12 tables, 11 PKR menu items, and inventory records.
+                  Local relational database stored at <span className="font-mono-tabular">{dbStatus?.dbPath ?? './data/emberplate.db'}</span> via Express API.
                 </p>
               </div>
-              {dbSeeded ? (
+              {dbStatus?.seeded ? (
                 <StatusTag
                   tone="emerald"
-                  label="Seeded & Connected"
+                  label="SQLite Seeded"
                   icon={<CheckCircle2 className="w-3.5 h-3.5" />}
                 />
               ) : (
-                <StatusTag tone="amber" label="Awaiting Initialization" />
+                <StatusTag tone="amber" label="Checking Database" />
               )}
             </div>
 
-            {counts && (
+            {dbStatus && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
                 <div className="p-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
-                  <span className="text-[11px] text-neutral-500">Restaurants</span>
-                  <p className="text-lg font-bold font-mono-tabular">{counts.restaurantCount}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
                   <span className="text-[11px] text-neutral-500">Tables</span>
-                  <p className="text-lg font-bold font-mono-tabular">{counts.tableCount}</p>
+                  <p className="text-lg font-bold font-mono-tabular">{dbStatus.tables}</p>
                 </div>
                 <div className="p-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
-                  <span className="text-[11px] text-neutral-500">Menu Items</span>
-                  <p className="text-lg font-bold font-mono-tabular">{counts.menuCount}</p>
+                  <span className="text-[11px] text-neutral-500">Products</span>
+                  <p className="text-lg font-bold font-mono-tabular">{dbStatus.products}</p>
                 </div>
                 <div className="p-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
-                  <span className="text-[11px] text-neutral-500">Ingredients</span>
-                  <p className="text-lg font-bold font-mono-tabular">{counts.ingredientCount}</p>
+                  <span className="text-[11px] text-neutral-500">Orders</span>
+                  <p className="text-lg font-bold font-mono-tabular">{dbStatus.orders}</p>
+                </div>
+                <div className="p-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
+                  <span className="text-[11px] text-neutral-500">Users</span>
+                  <p className="text-lg font-bold font-mono-tabular">{dbStatus.users}</p>
                 </div>
               </div>
             )}
 
             <div className="pt-2 flex flex-wrap items-center gap-3">
-              {!firebaseUser ? (
-                <Button variant="primary" onClick={() => void signInWithGoogle()}>
-                  <LogIn className="w-4 h-4" />
-                  <span>Sign In with Google to Initialize Database</span>
-                </Button>
-              ) : (
-                <Button
-                  variant="primary"
-                  disabled={seeding}
-                  onClick={() => void handleSeedDatabase()}
-                >
-                  <Database className="w-4 h-4" />
-                  <span>
-                    {seeding
-                      ? 'Seeding Database...'
-                      : dbSeeded
-                        ? 'Verify Seeded Records'
-                        : 'Initialize & Seed Restaurant Data'}
-                  </span>
-                </Button>
-              )}
+              <Button
+                variant="primary"
+                disabled={seeding}
+                onClick={() => void handleSeed(false)}
+              >
+                <Database className="w-4 h-4" />
+                <span>{seeding ? 'Working...' : 'Verify / Seed Local DB'}</span>
+              </Button>
+              <Button
+                variant="outline"
+                disabled={seeding}
+                onClick={() => void handleSeed(true)}
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Reset & Re-Seed Demo Data</span>
+              </Button>
             </div>
           </Card>
         </div>

@@ -3,8 +3,6 @@ import {
   Bell,
   Check,
   ChevronDown,
-  LogIn,
-  LogOut,
   Menu,
   Monitor,
   Moon,
@@ -16,7 +14,6 @@ import { DEMO_USERS, ROLE_LABELS } from '../../lib/permissions';
 import { cn } from '../../lib/utils';
 import { useRmsStore } from '../../store/useRmsStore';
 import type { ModuleRoute, ThemeMode, UserRole } from '../../types/rms';
-import { useFirebase } from '../FirebaseProvider';
 
 const ROUTE_TITLES: Record<ModuleRoute, { section: string; title: string }> = {
   owner: { section: 'Dashboards', title: 'Owner & Executive Analytics' },
@@ -57,16 +54,12 @@ export const Header: React.FC = () => {
     openPosForOrder,
   } = useRmsStore();
 
-  const { firebaseUser, signInWithGoogle, signOutUser } = useFirebase();
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
   const currentUser = DEMO_USERS[activeRole];
-  const displayName = firebaseUser?.displayName || currentUser.name;
-  const displayEmail = firebaseUser?.email || currentUser.email;
-  const displayAvatar = firebaseUser?.photoURL || currentUser.avatarUrl;
   const breadcrumb = ROUTE_TITLES[activeRoute];
 
   const searchResults = useMemo(() => {
@@ -283,21 +276,21 @@ export const Header: React.FC = () => {
             }}
             className="flex items-center gap-2.5 h-9 pl-1.5 pr-2.5 rounded-xl bg-[#F8F8F8] dark:bg-[#111111] border border-neutral-200 dark:border-neutral-800 hover:border-[#FF6B00]/50 transition-colors cursor-pointer"
           >
-            {displayAvatar ? (
+            {currentUser.avatarUrl ? (
               <img
-                src={displayAvatar}
-                alt={displayName}
+                src={currentUser.avatarUrl}
+                alt={currentUser.name}
                 referrerPolicy="no-referrer"
                 className="w-6 h-6 rounded-lg object-cover shrink-0"
               />
             ) : (
               <div className="w-6 h-6 rounded-lg bg-[#FF6B00] text-white text-xs font-bold flex items-center justify-center shrink-0">
-                {displayName.charAt(0)}
+                {currentUser.name.charAt(0)}
               </div>
             )}
             <div className="hidden sm:block text-left">
               <span className="block text-xs font-semibold text-[#0A0A0A] dark:text-white leading-none">
-                {displayName}
+                {currentUser.name}
               </span>
               <span className="block text-[10px] text-[#FF6B00] font-medium mt-0.5 leading-none">
                 {ROLE_LABELS[activeRole]}
@@ -308,38 +301,13 @@ export const Header: React.FC = () => {
 
           {profileOpen && (
             <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-white dark:bg-[#111111] border border-neutral-200 dark:border-neutral-800 shadow-2xl z-40 p-2">
-              <div className="px-3 py-2 border-b border-neutral-100 dark:border-neutral-800 space-y-2">
-                <div>
-                  <p className="text-xs font-semibold text-[#0A0A0A] dark:text-white">
-                    {displayName}
-                  </p>
-                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-                    {displayEmail}
-                  </p>
-                </div>
-                {firebaseUser ? (
-                  <button
-                    onClick={() => {
-                      void signOutUser();
-                      setProfileOpen(false);
-                    }}
-                    className="w-full py-1.5 px-2.5 rounded-lg text-xs font-medium bg-neutral-100 dark:bg-[#1C1C1C] hover:bg-neutral-200 dark:hover:bg-[#262626] text-[#0A0A0A] dark:text-white flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Sign Out</span>
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => {
-                      void signInWithGoogle();
-                      setProfileOpen(false);
-                    }}
-                    className="w-full py-1.5 px-2.5 rounded-lg text-xs font-semibold bg-orange-action text-white flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <LogIn className="w-3.5 h-3.5" />
-                    <span>Sign In with Google</span>
-                  </button>
-                )}
+              <div className="px-3 py-2 border-b border-neutral-100 dark:border-neutral-800">
+                <p className="text-xs font-semibold text-[#0A0A0A] dark:text-white">
+                  {currentUser.name}
+                </p>
+                <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                  {currentUser.email}
+                </p>
               </div>
 
               {/* Mobile Theme Switcher */}

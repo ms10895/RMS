@@ -80,10 +80,8 @@ interface RmsState {
   dismissToast: (id: string) => void;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
-  hydrateFromDatabase: (
-    dbTables: Partial<RestaurantTable>[],
-    dbMenuItems: Partial<MenuItem>[]
-  ) => void;
+  dbLoaded: boolean;
+  fetchBootstrap: () => Promise<void>;
 
   // Floor Actions (Demo)
   selectTable: (tableId: string | null) => void;
@@ -138,6 +136,7 @@ export const useRmsStore = create<RmsState>((set, get) => ({
   selectedTableId: 'tbl-01',
   waiterActiveTableId: 'tbl-05',
   posActiveOrderId: 'ord-1040',
+  dbLoaded: false,
 
   setTheme: (mode) => {
     if (typeof window !== 'undefined') {
@@ -194,23 +193,39 @@ export const useRmsStore = create<RmsState>((set, get) => ({
       notifications: s.notifications.map((n) => ({ ...n, read: true })),
     })),
 
-  hydrateFromDatabase: (dbTables, dbMenuItems) =>
-    set((s) => ({
-      tables:
-        dbTables.length > 0
-          ? s.tables.map((local) => {
-              const remote = dbTables.find((t) => t.id === local.id);
-              return remote ? { ...local, ...remote } : local;
-            })
-          : s.tables,
-      menuItems:
-        dbMenuItems.length > 0
-          ? s.menuItems.map((local) => {
-              const remote = dbMenuItems.find((m) => m.id === local.id);
-              return remote ? { ...local, ...remote } : local;
-            })
-          : s.menuItems,
-    })),
+  fetchBootstrap: async () => {
+    try {
+      const res = await fetch('/api/bootstrap');
+      if (!res.ok) return;
+      const data = await res.json();
+      set((s) => ({
+        tables: Array.isArray(data.tables) && data.tables.length > 0 ? data.tables : s.tables,
+        menuItems:
+          Array.isArray(data.menuItems) && data.menuItems.length > 0
+            ? data.menuItems.map((m: MenuItem) => {
+                const fallback = s.menuItems.find((x) => x.id === m.id);
+                return {
+                  ...m,
+                  modifiers: m.modifiers ?? fallback?.modifiers,
+                };
+              })
+            : s.menuItems,
+        orders: Array.isArray(data.orders) && data.orders.length > 0 ? data.orders : s.orders,
+        kitchenTickets:
+          Array.isArray(data.kitchenTickets) && data.kitchenTickets.length > 0
+            ? data.kitchenTickets
+            : s.kitchenTickets,
+        payments:
+          Array.isArray(data.payments) && data.payments.length > 0
+            ? [...data.payments, ...DEMO_PAYMENTS.filter((dp) => dp.id !== 'pay-4')]
+            : s.payments,
+        cashSession: data.cashSession ?? s.cashSession,
+        dbLoaded: true,
+      }));
+    } catch {
+      // Retain default state if server API is unavailable
+    }
+  },
 
   selectTable: (tableId) => set({ selectedTableId: tableId }),
 

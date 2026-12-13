@@ -22,7 +22,11 @@ const QUICK_DASHBOARD_TABS: { route: ModuleRoute; label: string }[] = [
 ];
 
 export default function App() {
-  const { theme, activeRoute, setActiveRoute } = useRmsStore();
+  const { theme, activeRoute, setActiveRoute, fetchBootstrap } = useRmsStore();
+
+  useEffect(() => {
+    void fetchBootstrap();
+  }, [fetchBootstrap]);
 
   // Sync light / dark / system theme onto document.documentElement
   useEffect(() => {
