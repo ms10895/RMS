@@ -119,7 +119,7 @@ export const Sidebar: React.FC = () => {
           {!sidebarCollapsed && (
             <div className="min-w-0">
               <span className="block font-display font-bold text-base tracking-tight text-[#0A0A0A] dark:text-white truncate">
-                EmberPlate
+                Samz RMS
               </span>
               <span className="block text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
                 {authUser?.branchName ?? 'Gulberg III Flagship, Lahore'}

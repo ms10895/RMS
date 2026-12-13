@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Banknote,
   CreditCard,
+  FileDown,
   Landmark,
   Lock,
   PauseCircle,
@@ -17,6 +18,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { calculateBillBreakdown, formatPKR } from '../../lib/currency';
+import { generateInvoicePdf, type InvoicePdfFormat } from '../../lib/invoicePdf';
 import { cn } from '../../lib/utils';
 import { useRmsStore } from '../../store/useRmsStore';
 import type { PaymentMethod } from '../../types/rms';
@@ -49,6 +51,7 @@ export const CashierDashboard: React.FC = () => {
     openCashSession,
     recordCashPaidOut,
     closeCashSession,
+    pushToast,
   } = useRmsStore();
 
   const [search, setSearch] = useState('');
@@ -111,6 +114,39 @@ export const CashierDashboard: React.FC = () => {
   const remainingBalanceRs = breakdown
     ? Math.max(0, breakdown.grandTotalRs - (activeOrder?.paidAmountRs ?? 0))
     : 0;
+
+  const activeOrderPayments = useMemo(() => {
+    if (!activeOrder) return [];
+    return payments.filter(
+      (p) =>
+        (activeOrder.invoiceNumber && p.invoiceNumber === activeOrder.invoiceNumber) ||
+        p.orderNumber === activeOrder.orderNumber
+    );
+  }, [payments, activeOrder]);
+
+  const handleDownloadInvoicePdf = (format: InvoicePdfFormat = 'a4') => {
+    if (!activeOrder || !breakdown) return;
+    try {
+      const { filename } = generateInvoicePdf({
+        restaurantConfig,
+        order: activeOrder,
+        breakdown,
+        orderPayments: activeOrderPayments,
+        format,
+      });
+      pushToast({
+        title: format === 'thermal' ? '80mm Receipt PDF Downloaded' : 'Invoice PDF Downloaded',
+        description: `Saved ${filename}`,
+        variant: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'PDF Generation Failed',
+        description: (err as Error).message || 'Could not generate invoice PDF.',
+        variant: 'error',
+      });
+    }
+  };
 
   const splitSumRs = splitLines.reduce((acc, s) => acc + s.amountRs, 0);
   const effectivePayAmount =
@@ -402,6 +438,15 @@ export const CashierDashboard: React.FC = () => {
                   >
                     <Printer className="w-3.5 h-3.5" />
                     <span>Invoice</span>
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleDownloadInvoicePdf('a4')}
+                    title="Download A4 Invoice PDF"
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                    <span>PDF</span>
                   </Button>
                 </div>
               </div>
@@ -780,18 +825,32 @@ export const CashierDashboard: React.FC = () => {
                 )}
               </div>
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <Button variant="outline" onClick={() => setReceiptModalOpen(false)}>
                 Close
               </Button>
               <Button
+                variant="outline"
+                onClick={() => handleDownloadInvoicePdf('thermal')}
+              >
+                <FileDown className="w-4 h-4" />
+                <span>80mm PDF</span>
+              </Button>
+              <Button
                 variant="primary"
+                onClick={() => handleDownloadInvoicePdf('a4')}
+              >
+                <FileDown className="w-4 h-4" />
+                <span>Download A4 PDF</span>
+              </Button>
+              <Button
+                variant="outline"
                 onClick={() => {
                   window.print();
                 }}
               >
                 <Printer className="w-4 h-4" />
-                <span>Print Receipt</span>
+                <span>Print</span>
               </Button>
             </div>
           </div>

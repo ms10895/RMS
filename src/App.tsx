@@ -80,7 +80,7 @@ export default function App() {
             <Flame className="w-6 h-6 text-[#FF8C32]" />
           </div>
           <p className="text-xs font-medium text-neutral-500">
-            Checking EmberPlate security gateway...
+            Checking Samz RMS security gateway...
           </p>
         </div>
       </div>

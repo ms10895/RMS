@@ -337,7 +337,7 @@ export const useRmsStore = create<RmsState>((set, get) => ({
       await get().fetchBootstrap();
       get().pushToast({
         title: 'Owner Account Initialized',
-        description: `Welcome, ${user.name}. Your EmberPlate workspace is ready.`,
+        description: `Welcome, ${user.name}. Your Samz RMS workspace is ready.`,
         variant: 'success',
       });
     } finally {

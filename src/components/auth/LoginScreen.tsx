@@ -116,7 +116,7 @@ export const LoginScreen: React.FC = () => {
             </div>
             <div>
               <span className="block font-display font-bold text-xl tracking-tight">
-                EmberPlate RMS
+                Samz RMS
               </span>
               <span className="block text-xs text-white/70">
                 Ember & Saffron Kitchen · Gulberg III, Lahore
@@ -194,7 +194,7 @@ export const LoginScreen: React.FC = () => {
                 </h2>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
                   First-run setup detected. Set a secure Owner password to claim your local
-                  EmberPlate workspace and unlock staff provisioning.
+                  Samz RMS workspace and unlock staff provisioning.
                 </p>
               </div>
 
@@ -378,7 +378,7 @@ export const LoginScreen: React.FC = () => {
         </div>
 
         <p className="text-center text-[11px] text-neutral-400">
-          EmberPlate RMS · Protected Local Express & SQLite Session Gateway
+          Samz RMS · Protected Local Express & SQLite Session Gateway
         </p>
       </div>
     </div>

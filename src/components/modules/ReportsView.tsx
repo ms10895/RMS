@@ -84,7 +84,7 @@ export const ReportsView: React.FC = () => {
     if (!report) return;
     const k = report.kpis;
     const lines = [
-      ['EmberPlate Financial & Tax Report', report.bounds.label],
+      ['Samz RMS Financial & Tax Report', report.bounds.label],
       ['Restaurant', `"${restaurantConfig.name}"`, 'NTN', restaurantConfig.ntn ?? ''],
       ['Period Start', report.bounds.startDate, 'Period End', report.bounds.endDate],
       [],
@@ -112,7 +112,7 @@ export const ReportsView: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `emberplate-financial-report-${range.toLowerCase()}.csv`;
+    a.download = `samz-rms-financial-report-${range.toLowerCase()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
