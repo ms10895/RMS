@@ -7,14 +7,15 @@ import {
   DEMO_ORDERS,
   DEMO_PAYMENTS,
   DEMO_TABLES,
+  DEMO_WAITERS,
 } from '../data/demoData';
-import { calculateBillBreakdown } from '../lib/currency';
 import { canAccessRoute, ROLE_DEFAULT_ROUTE } from '../lib/permissions';
 import type {
   CashSessionSummary,
-  KitchenStation,
+  DiningAreaRecord,
   KitchenTicket,
   KitchenTicketStatus,
+  MenuCategoryRecord,
   MenuItem,
   ModuleRoute,
   NotificationItem,
@@ -23,9 +24,12 @@ import type {
   OrderType,
   PaymentMethod,
   PaymentRecord,
+  ReservationRecord,
+  RestaurantConfig,
   RestaurantTable,
   TableStatus,
   ThemeMode,
+  UserProfile,
   UserRole,
 } from '../types/rms';
 
@@ -57,17 +61,30 @@ interface RmsState {
   globalSearch: string;
   toasts: ToastMessage[];
 
-  // Phase 1 Demo Domain State (in-memory interactive demo store)
+  // Domain State
+  restaurantConfig: RestaurantConfig;
   tables: RestaurantTable[];
+  diningAreas: DiningAreaRecord[];
+  waiters: string[];
+  reservations: ReservationRecord[];
   orders: Order[];
+  categories: MenuCategoryRecord[];
   menuItems: MenuItem[];
   kitchenTickets: KitchenTicket[];
   payments: PaymentRecord[];
-  cashSession: CashSessionSummary;
+  cashSession: CashSessionSummary | null;
   notifications: NotificationItem[];
   selectedTableId: string | null;
   waiterActiveTableId: string;
   posActiveOrderId: string;
+
+  // Auth & Session State (token stored strictly in memory)
+  authToken: string | null;
+  authUser: UserProfile | null;
+  authReady: boolean;
+  authBusy: boolean;
+  needsFirstRunSetup: boolean;
+  hasEnvPasscode: boolean;
 
   // Actions
   setTheme: (mode: ThemeMode) => void;
@@ -81,17 +98,35 @@ interface RmsState {
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
   dbLoaded: boolean;
+  apiFetch: (input: string, init?: RequestInit) => Promise<Response>;
+  checkAuthStatus: () => Promise<void>;
+  claimFirstAdmin: (payload: { name: string; email: string; password: string }) => Promise<void>;
+  login: (payload: { email: string; password: string }) => Promise<void>;
+  logout: () => Promise<void>;
   fetchBootstrap: () => Promise<void>;
 
-  // Floor Actions (Demo)
+  // Floor Actions (SQLite-persisted)
   selectTable: (tableId: string | null) => void;
   updateTableStatus: (tableId: string, status: TableStatus, waiterName?: string, guestCount?: number) => void;
   assignTableWaiter: (tableId: string, waiterName: string) => void;
   transferTable: (fromTableId: string, toTableId: string) => void;
+  mergeTables: (primaryTableId: string, secondaryTableId: string) => Promise<void>;
+  createReservation: (payload: {
+    tableId: string;
+    guestName: string;
+    guestPhone: string;
+    partySize: number;
+    reservedTime: string;
+    notes?: string;
+  }) => Promise<boolean>;
+  updateReservationStatus: (
+    reservationId: string,
+    status: 'SEATED' | 'CANCELLED' | 'NO_SHOW'
+  ) => Promise<void>;
   openWaiterForTable: (tableId: string) => void;
   openPosForOrder: (orderId: string) => void;
 
-  // Waiter Order Actions (Demo)
+  // Waiter Order Actions (SQLite-persisted)
   setWaiterActiveTable: (tableId: string) => void;
   submitWaiterOrder: (payload: {
     tableId?: string;
@@ -99,22 +134,36 @@ interface RmsState {
     guestCount: number;
     waiterName: string;
     customerName?: string;
+    priority?: 'NORMAL' | 'HIGH' | 'RUSH';
     items: Omit<OrderItem, 'id' | 'status' | 'ticketNumber'>[];
-  }) => void;
+  }) => Promise<boolean>;
 
-  // Kitchen Display Actions (Demo)
-  advanceKitchenTicket: (ticketId: string, nextStatus: KitchenTicketStatus) => void;
-  toggleKitchenItemReady: (ticketId: string, itemId: string) => void;
+  // Kitchen Display Actions (SQLite-persisted)
+  advanceKitchenTicket: (ticketId: string, nextStatus: KitchenTicketStatus) => Promise<void>;
+  toggleKitchenItemReady: (ticketId: string, itemId: string) => Promise<void>;
+  updateKitchenTicketPriority: (
+    ticketId: string,
+    priority: 'NORMAL' | 'HIGH' | 'RUSH'
+  ) => Promise<void>;
 
-  // Cashier POS Actions (Demo)
+  // Cashier POS Actions (SQLite-persisted)
   setPosActiveOrder: (orderId: string) => void;
-  applyOrderDiscount: (orderId: string, discountPercent: number) => void;
-  holdOrResumeOrder: (orderId: string) => void;
-  recordDemoPayment: (payload: {
+  applyOrderDiscount: (orderId: string, discountPercent: number) => Promise<void>;
+  holdOrResumeOrder: (orderId: string) => Promise<void>;
+  recordPosPayment: (payload: {
     orderId: string;
     splits: { method: PaymentMethod; amountRs: number; reference?: string }[];
-    cashierName: string;
-  }) => void;
+  }) => Promise<boolean>;
+  voidOrRefundOrder: (payload: {
+    orderId: string;
+    reason: string;
+    refundMethod: PaymentMethod;
+    managerEmail?: string;
+    managerPassword?: string;
+  }) => Promise<boolean>;
+  openCashSession: (openingBalanceRs: number) => Promise<boolean>;
+  recordCashPaidOut: (payload: { amountRs: number; reason: string }) => Promise<boolean>;
+  closeCashSession: (actualClosingRs: number) => Promise<boolean>;
 }
 
 export const useRmsStore = create<RmsState>((set, get) => ({
@@ -126,8 +175,19 @@ export const useRmsStore = create<RmsState>((set, get) => ({
   globalSearch: '',
   toasts: [],
 
+  restaurantConfig: {
+    name: 'Ember & Saffron Kitchen',
+    currency: 'PKR',
+    locale: 'en-PK',
+    taxPercent: 16,
+    serviceChargePercent: 5,
+  },
   tables: DEMO_TABLES,
+  diningAreas: [],
+  waiters: DEMO_WAITERS,
+  reservations: [],
   orders: DEMO_ORDERS,
+  categories: [],
   menuItems: DEMO_MENU_ITEMS,
   kitchenTickets: DEMO_KITCHEN_TICKETS,
   payments: DEMO_PAYMENTS,
@@ -137,6 +197,13 @@ export const useRmsStore = create<RmsState>((set, get) => ({
   waiterActiveTableId: 'tbl-05',
   posActiveOrderId: 'ord-1040',
   dbLoaded: false,
+
+  authToken: null,
+  authUser: null,
+  authReady: false,
+  authBusy: false,
+  needsFirstRunSetup: false,
+  hasEnvPasscode: false,
 
   setTheme: (mode) => {
     if (typeof window !== 'undefined') {
@@ -153,7 +220,7 @@ export const useRmsStore = create<RmsState>((set, get) => ({
     if (!canAccessRoute(role, route)) {
       get().pushToast({
         title: 'Access Restricted',
-        description: `Switch role to view ${route} module.`,
+        description: `Your role (${role}) does not have permission for ${route}.`,
         variant: 'error',
       });
       return;
@@ -162,11 +229,20 @@ export const useRmsStore = create<RmsState>((set, get) => ({
   },
 
   setActiveRole: (role) => {
+    const authUser = get().authUser;
+    if (authUser && authUser.role !== 'OWNER' && authUser.role !== 'ADMIN') {
+      get().pushToast({
+        title: 'Role Switch Locked',
+        description: 'Only Owner or Administrator accounts can preview other role workspaces.',
+        variant: 'error',
+      });
+      return;
+    }
     const defaultRoute = ROLE_DEFAULT_ROUTE[role];
     set({ activeRole: role, activeRoute: defaultRoute, mobileNavOpen: false });
     get().pushToast({
-      title: `Switched demo role to ${role}`,
-      description: `Navigated to default dashboard.`,
+      title: `Workspace Preview: ${role}`,
+      description: `Navigated to default ${role.toLowerCase()} dashboard.`,
       variant: 'info',
     });
   },
@@ -193,35 +269,178 @@ export const useRmsStore = create<RmsState>((set, get) => ({
       notifications: s.notifications.map((n) => ({ ...n, read: true })),
     })),
 
-  fetchBootstrap: async () => {
+  apiFetch: async (input, init = {}) => {
+    const token = get().authToken;
+    const headers = new Headers(init.headers);
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+    if (init.body && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+
+    const res = await fetch(input, { ...init, headers });
+    if (res.status === 401 && get().authToken) {
+      set({
+        authToken: null,
+        authUser: null,
+        dbLoaded: false,
+      });
+      void get().checkAuthStatus();
+    }
+    return res;
+  },
+
+  checkAuthStatus: async () => {
     try {
-      const res = await fetch('/api/bootstrap');
+      const res = await fetch('/api/auth/status');
+      if (res.ok) {
+        const data = (await res.json()) as {
+          needsFirstRunSetup: boolean;
+          hasEnvPasscode: boolean;
+        };
+        set({
+          needsFirstRunSetup: Boolean(data.needsFirstRunSetup),
+          hasEnvPasscode: Boolean(data.hasEnvPasscode),
+          authReady: true,
+        });
+        return;
+      }
+    } catch {
+      // Ignore network errors while server boots
+    }
+    set({ authReady: true });
+  },
+
+  claimFirstAdmin: async ({ name, email, password }) => {
+    set({ authBusy: true });
+    try {
+      const res = await fetch('/api/auth/claim-admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, email, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to initialize owner credentials.');
+      }
+
+      const user = data.user as UserProfile;
+      const defaultRoute = ROLE_DEFAULT_ROUTE[user.role];
+      set({
+        authToken: data.token as string,
+        authUser: user,
+        activeRole: user.role,
+        activeRoute: defaultRoute,
+        needsFirstRunSetup: false,
+        authReady: true,
+      });
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: 'Owner Account Initialized',
+        description: `Welcome, ${user.name}. Your EmberPlate workspace is ready.`,
+        variant: 'success',
+      });
+    } finally {
+      set({ authBusy: false });
+    }
+  },
+
+  login: async ({ email, password }) => {
+    set({ authBusy: true });
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Invalid email or password.');
+      }
+
+      const user = data.user as UserProfile;
+      const defaultRoute = ROLE_DEFAULT_ROUTE[user.role];
+      set({
+        authToken: data.token as string,
+        authUser: user,
+        activeRole: user.role,
+        activeRoute: defaultRoute,
+        authReady: true,
+      });
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: `Signed in as ${user.name}`,
+        description: `${user.roleName ?? user.role} workspace loaded.`,
+        variant: 'success',
+      });
+    } finally {
+      set({ authBusy: false });
+    }
+  },
+
+  logout: async () => {
+    const token = get().authToken;
+    try {
+      if (token) {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      }
+    } catch {
+      // Clear local session regardless of network outcome
+    }
+    set({
+      authToken: null,
+      authUser: null,
+      dbLoaded: false,
+      activeRole: 'OWNER',
+      activeRoute: 'owner',
+    });
+    await get().checkAuthStatus();
+    get().pushToast({
+      title: 'Signed Out',
+      description: 'Your session token has been revoked.',
+      variant: 'info',
+    });
+  },
+
+  fetchBootstrap: async () => {
+    if (!get().authToken) return;
+    try {
+      const res = await get().apiFetch('/api/bootstrap');
       if (!res.ok) return;
       const data = await res.json();
-      set((s) => ({
-        tables: Array.isArray(data.tables) && data.tables.length > 0 ? data.tables : s.tables,
-        menuItems:
-          Array.isArray(data.menuItems) && data.menuItems.length > 0
-            ? data.menuItems.map((m: MenuItem) => {
-                const fallback = s.menuItems.find((x) => x.id === m.id);
-                return {
-                  ...m,
-                  modifiers: m.modifiers ?? fallback?.modifiers,
-                };
-              })
-            : s.menuItems,
-        orders: Array.isArray(data.orders) && data.orders.length > 0 ? data.orders : s.orders,
-        kitchenTickets:
-          Array.isArray(data.kitchenTickets) && data.kitchenTickets.length > 0
+      set((s) => {
+        const nextTables =
+          Array.isArray(data.tables) && data.tables.length > 0 ? data.tables : s.tables;
+        const nextOrders = Array.isArray(data.orders) ? data.orders : s.orders;
+        return {
+          restaurantConfig: data.restaurantConfig ?? s.restaurantConfig,
+          tables: nextTables,
+          diningAreas: Array.isArray(data.diningAreas) ? data.diningAreas : s.diningAreas,
+          waiters:
+            Array.isArray(data.waiters) && data.waiters.length > 0 ? data.waiters : s.waiters,
+          reservations: Array.isArray(data.reservations) ? data.reservations : s.reservations,
+          categories: Array.isArray(data.categories) ? data.categories : s.categories,
+          menuItems: Array.isArray(data.menuItems) ? data.menuItems : s.menuItems,
+          orders: nextOrders,
+          kitchenTickets: Array.isArray(data.kitchenTickets)
             ? data.kitchenTickets
             : s.kitchenTickets,
-        payments:
-          Array.isArray(data.payments) && data.payments.length > 0
-            ? [...data.payments, ...DEMO_PAYMENTS.filter((dp) => dp.id !== 'pay-4')]
-            : s.payments,
-        cashSession: data.cashSession ?? s.cashSession,
-        dbLoaded: true,
-      }));
+          payments: Array.isArray(data.payments) ? data.payments : s.payments,
+          cashSession:
+            data.cashSession !== undefined ? data.cashSession : s.cashSession,
+          waiterActiveTableId: nextTables.some((t: RestaurantTable) => t.id === s.waiterActiveTableId)
+            ? s.waiterActiveTableId
+            : (nextTables[0]?.id ?? s.waiterActiveTableId),
+          posActiveOrderId: nextOrders.some((o: Order) => o.id === s.posActiveOrderId)
+            ? s.posActiveOrderId
+            : (nextOrders[0]?.id ?? s.posActiveOrderId),
+          dbLoaded: true,
+        };
+      });
     } catch {
       // Retain default state if server API is unavailable
     }
@@ -254,6 +473,20 @@ export const useRmsStore = create<RmsState>((set, get) => ({
           : t
       ),
     }));
+
+    void get()
+      .apiFetch(`/api/floor/tables/${tableId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status,
+          assignedWaiter: waiterName,
+          guestCount,
+        }),
+      })
+      .then((res) => {
+        if (res.ok) void get().fetchBootstrap();
+      });
+
     get().pushToast({
       title: 'Table Status Updated',
       description: `Table marked as ${status.toLowerCase()}.`,
@@ -265,6 +498,16 @@ export const useRmsStore = create<RmsState>((set, get) => ({
     set((s) => ({
       tables: s.tables.map((t) => (t.id === tableId ? { ...t, assignedWaiter: waiterName } : t)),
     }));
+
+    void get()
+      .apiFetch(`/api/floor/tables/${tableId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ assignedWaiter: waiterName }),
+      })
+      .then((res) => {
+        if (res.ok) void get().fetchBootstrap();
+      });
+
     get().pushToast({
       title: 'Waiter Assigned',
       description: `${waiterName} assigned to table.`,
@@ -320,11 +563,91 @@ export const useRmsStore = create<RmsState>((set, get) => ({
       selectedTableId: target.id,
     }));
 
+    void get()
+      .apiFetch(`/api/floor/tables/${fromTableId}/transfer`, {
+        method: 'POST',
+        body: JSON.stringify({ targetTableId: toTableId }),
+      })
+      .then((res) => {
+        if (res.ok) void get().fetchBootstrap();
+      });
+
     get().pushToast({
       title: 'Table Transferred',
       description: `Moved order from ${source.number} to ${target.number}.`,
       variant: 'success',
     });
+  },
+
+  mergeTables: async (primaryTableId, secondaryTableId) => {
+    try {
+      const res = await get().apiFetch('/api/floor/tables/merge', {
+        method: 'POST',
+        body: JSON.stringify({ primaryTableId, secondaryTableId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Unable to merge tables');
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: 'Tables Merged',
+        description: 'Guest count and active items consolidated onto primary table.',
+        variant: 'success',
+      });
+    } catch (error) {
+      get().pushToast({
+        title: 'Merge Failed',
+        description: error instanceof Error ? error.message : 'Unable to merge tables.',
+        variant: 'error',
+      });
+    }
+  },
+
+  createReservation: async (payload) => {
+    try {
+      const res = await get().apiFetch('/api/floor/reservations', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Unable to save reservation');
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: 'Reservation Confirmed',
+        description: `${payload.guestName} (${payload.partySize} guests at ${payload.reservedTime}) booked.`,
+        variant: 'success',
+      });
+      return true;
+    } catch (error) {
+      get().pushToast({
+        title: 'Reservation Error',
+        description: error instanceof Error ? error.message : 'Unable to create reservation.',
+        variant: 'error',
+      });
+      return false;
+    }
+  },
+
+  updateReservationStatus: async (reservationId, status) => {
+    try {
+      const res = await get().apiFetch(`/api/floor/reservations/${reservationId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Unable to update reservation');
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: `Reservation ${status === 'SEATED' ? 'Seated' : status === 'CANCELLED' ? 'Cancelled' : 'Updated'}`,
+        description: 'Table availability updated in SQLite.',
+        variant: 'success',
+      });
+    } catch (error) {
+      get().pushToast({
+        title: 'Update Failed',
+        description: error instanceof Error ? error.message : 'Unable to update reservation.',
+        variant: 'error',
+      });
+    }
   },
 
   openWaiterForTable: (tableId) => {
@@ -337,126 +660,76 @@ export const useRmsStore = create<RmsState>((set, get) => ({
 
   setWaiterActiveTable: (tableId) => set({ waiterActiveTableId: tableId }),
 
-  submitWaiterOrder: ({ tableId, orderType, guestCount, waiterName, customerName, items }) => {
-    if (items.length === 0) return;
-    const state = get();
-    const ticketNum = `KOT-${894 + state.kitchenTickets.length}`;
-    const existingOrder =
-      orderType === 'DINE_IN' && tableId
-        ? state.orders.find((o) => o.tableId === tableId && o.status !== 'PAID' && o.status !== 'VOIDED')
-        : undefined;
+  submitWaiterOrder: async ({
+    tableId,
+    orderType,
+    guestCount,
+    waiterName,
+    customerName,
+    priority = 'NORMAL',
+    items,
+  }) => {
+    if (items.length === 0) return false;
 
-    const newOrderItems: OrderItem[] = items.map((item, idx) => ({
-      ...item,
-      id: `oi-${Date.now()}-${idx}`,
-      status: 'NEW',
-      ticketNumber: ticketNum,
-    }));
+    try {
+      const res = await get().apiFetch('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify({
+          tableId,
+          orderType,
+          guestCount,
+          waiterName,
+          customerName,
+          priority,
+          items: items.map((it) => ({
+            menuItemId: it.menuItemId,
+            quantity: it.quantity,
+            variantId: it.variantId,
+            variantName: it.variantName,
+            modifiers: it.modifiers.map((m) => ({ id: m.id, name: m.name })),
+            notes: it.notes,
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Unable to submit order to kitchen.');
+      }
 
-    let orderId = existingOrder?.id;
-    let orderNumber = existingOrder?.orderNumber;
-    const tableObj = state.tables.find((t) => t.id === tableId);
-    const tableLabel = orderType === 'DINE_IN' ? tableObj?.number ?? 'T-01' : orderType === 'TAKEAWAY' ? 'Takeaway' : 'Delivery';
-
-    if (existingOrder) {
-      set((s) => ({
-        orders: s.orders.map((o) =>
-          o.id === existingOrder.id ? { ...o, items: [...o.items, ...newOrderItems] } : o
-        ),
-      }));
-    } else {
-      const nextNum = 1045 + state.orders.length;
-      orderId = `ord-${nextNum}`;
-      orderNumber = `ORD-${nextNum}`;
-      const newOrder: Order = {
-        id: orderId,
-        orderNumber,
-        tableId: orderType === 'DINE_IN' ? tableId : undefined,
-        tableNumber: tableLabel,
-        orderType,
-        guestCount,
-        waiterName,
-        customerName,
-        items: newOrderItems,
-        discountPercent: 0,
-        taxPercent: 16,
-        serviceChargePercent: orderType === 'DINE_IN' ? 5 : 0,
-        paidAmountRs: 0,
-        status: 'OPEN',
-        createdAt: 'Just now',
-        invoiceNumber: `INV-2026-${4100 + state.orders.length + 1}`,
-      };
+      await get().fetchBootstrap();
 
       set((s) => ({
-        orders: [newOrder, ...s.orders],
-        tables:
-          orderType === 'DINE_IN' && tableId
-            ? s.tables.map((t) =>
-                t.id === tableId
-                  ? {
-                      ...t,
-                      status: 'OCCUPIED',
-                      guestCount,
-                      assignedWaiter: waiterName,
-                      activeOrderId: orderId,
-                      seatedAt: 'Just now',
-                    }
-                  : t
-              )
-            : s.tables,
+        notifications: [
+          {
+            id: `notif-${Date.now()}`,
+            title: `New Ticket ${data.ticketNumber} Sent`,
+            description: `${data.tableLabel} (${data.lineCount} item line${data.lineCount > 1 ? 's' : ''}) submitted by ${data.waiterName}.`,
+            timeLabel: 'Just now',
+            type: 'kitchen',
+            read: false,
+            targetRoute: 'kitchen',
+          },
+          ...s.notifications,
+        ],
       }));
+
+      get().pushToast({
+        title: data.appended ? `Added to ${data.orderNumber}` : `Created ${data.orderNumber}`,
+        description: `Dispatched ${data.ticketNumber} to Kitchen Display.`,
+        variant: 'success',
+      });
+      return true;
+    } catch (error) {
+      get().pushToast({
+        title: 'Order Submission Failed',
+        description: error instanceof Error ? error.message : 'Unable to send order to kitchen.',
+        variant: 'error',
+      });
+      return false;
     }
-
-    const primaryStation: KitchenStation = items[0]?.station ?? 'General';
-    const newTicket: KitchenTicket = {
-      id: `kt-${Date.now()}`,
-      ticketNumber: ticketNum,
-      orderId: orderId!,
-      orderNumber: orderNumber!,
-      tableNumber: tableLabel,
-      orderType,
-      waiterName,
-      station: primaryStation,
-      status: 'NEW',
-      priority: 'NORMAL',
-      createdAt: 'Just now',
-      elapsedMinutes: 0,
-      items: items.map((it, i) => ({
-        id: `kti-${Date.now()}-${i}`,
-        name: it.name,
-        quantity: it.quantity,
-        variantName: it.variantName,
-        modifiers: it.modifiers.map((m) => m.name),
-        notes: it.notes,
-        ready: false,
-        station: it.station,
-      })),
-    };
-
-    set((s) => ({
-      kitchenTickets: [newTicket, ...s.kitchenTickets],
-      notifications: [
-        {
-          id: `notif-${Date.now()}`,
-          title: `New Ticket ${ticketNum} Sent`,
-          description: `${tableLabel} (${items.length} item line${items.length > 1 ? 's' : ''}) submitted by ${waiterName}.`,
-          timeLabel: 'Just now',
-          type: 'kitchen',
-          read: false,
-          targetRoute: 'kitchen',
-        },
-        ...s.notifications,
-      ],
-    }));
-
-    get().pushToast({
-      title: existingOrder ? `Added to ${orderNumber}` : `Created ${orderNumber}`,
-      description: `Dispatched ${ticketNum} to Kitchen Display.`,
-      variant: 'success',
-    });
   },
 
-  advanceKitchenTicket: (ticketId, nextStatus) => {
+  advanceKitchenTicket: async (ticketId, nextStatus) => {
     const ticket = get().kitchenTickets.find((kt) => kt.id === ticketId);
     if (!ticket) return;
 
@@ -483,31 +756,51 @@ export const useRmsStore = create<RmsState>((set, get) => ({
             }
           : o
       ),
-      notifications:
-        nextStatus === 'READY'
-          ? [
-              {
-                id: `notif-${Date.now()}`,
-                title: `${ticket.ticketNumber} Ready for Pickup`,
-                description: `${ticket.tableNumber} order ready for ${ticket.waiterName}.`,
-                timeLabel: 'Just now',
-                type: 'kitchen',
-                read: false,
-                targetRoute: 'waiter',
-              },
-              ...s.notifications,
-            ]
-          : s.notifications,
     }));
 
-    get().pushToast({
-      title: `${ticket.ticketNumber} → ${nextStatus}`,
-      description: `Order for ${ticket.tableNumber} updated.`,
-      variant: 'success',
-    });
+    try {
+      const res = await get().apiFetch(`/api/kitchen/tickets/${ticketId}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Unable to update kitchen ticket.');
+
+      await get().fetchBootstrap();
+
+      if (nextStatus === 'READY') {
+        set((s) => ({
+          notifications: [
+            {
+              id: `notif-${Date.now()}`,
+              title: `${ticket.ticketNumber} Ready for Pickup`,
+              description: `${ticket.tableNumber} order ready for ${ticket.waiterName}.`,
+              timeLabel: 'Just now',
+              type: 'kitchen',
+              read: false,
+              targetRoute: 'waiter',
+            },
+            ...s.notifications,
+          ],
+        }));
+      }
+
+      get().pushToast({
+        title: `${ticket.ticketNumber} → ${nextStatus}`,
+        description: `Order for ${ticket.tableNumber} saved in SQLite.`,
+        variant: 'success',
+      });
+    } catch (error) {
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: 'Kitchen Update Failed',
+        description: error instanceof Error ? error.message : 'Unable to update ticket.',
+        variant: 'error',
+      });
+    }
   },
 
-  toggleKitchenItemReady: (ticketId, itemId) => {
+  toggleKitchenItemReady: async (ticketId, itemId) => {
     set((s) => ({
       kitchenTickets: s.kitchenTickets.map((kt) => {
         if (kt.id !== ticketId) return kt;
@@ -518,115 +811,242 @@ export const useRmsStore = create<RmsState>((set, get) => ({
         return {
           ...kt,
           items: updatedItems,
-          status: allReady ? 'READY' : kt.status === 'NEW' ? 'PREPARING' : kt.status,
+          status: allReady ? 'READY' : kt.status === 'NEW' || kt.status === 'READY' ? 'PREPARING' : kt.status,
         };
       }),
     }));
+
+    try {
+      const res = await get().apiFetch(`/api/kitchen/tickets/${ticketId}/items/${itemId}/toggle`, {
+        method: 'PATCH',
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Unable to toggle item state.');
+      await get().fetchBootstrap();
+    } catch (error) {
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: 'Item Update Failed',
+        description: error instanceof Error ? error.message : 'Unable to update kitchen item.',
+        variant: 'error',
+      });
+    }
+  },
+
+  updateKitchenTicketPriority: async (ticketId, priority) => {
+    set((s) => ({
+      kitchenTickets: s.kitchenTickets.map((kt) =>
+        kt.id === ticketId ? { ...kt, priority } : kt
+      ),
+    }));
+
+    try {
+      const res = await get().apiFetch(`/api/kitchen/tickets/${ticketId}/priority`, {
+        method: 'PATCH',
+        body: JSON.stringify({ priority }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Unable to update ticket priority.');
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: `Priority Updated`,
+        description: `Ticket set to ${priority}.`,
+        variant: 'info',
+      });
+    } catch (error) {
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: 'Priority Update Failed',
+        description: error instanceof Error ? error.message : 'Unable to update priority.',
+        variant: 'error',
+      });
+    }
   },
 
   setPosActiveOrder: (orderId) => set({ posActiveOrderId: orderId }),
 
-  applyOrderDiscount: (orderId, discountPercent) => {
+  applyOrderDiscount: async (orderId, discountPercent) => {
     set((s) => ({
       orders: s.orders.map((o) => (o.id === orderId ? { ...o, discountPercent } : o)),
     }));
-    get().pushToast({
-      title: 'Discount Applied',
-      description: `${discountPercent}% discount updated on bill.`,
-      variant: 'info',
-    });
+    try {
+      const res = await get().apiFetch(`/api/pos/orders/${orderId}/discount`, {
+        method: 'PATCH',
+        body: JSON.stringify({ discountPercent }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Unable to apply discount.');
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: 'Discount Applied',
+        description: `${discountPercent}% discount saved to invoice.`,
+        variant: 'info',
+      });
+    } catch (error) {
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: 'Discount Failed',
+        description: error instanceof Error ? error.message : 'Unable to apply discount.',
+        variant: 'error',
+      });
+    }
   },
 
-  holdOrResumeOrder: (orderId) => {
-    const order = get().orders.find((o) => o.id === orderId);
-    if (!order) return;
-    const nextStatus = order.status === 'HELD' ? 'BILLING' : 'HELD';
-    set((s) => ({
-      orders: s.orders.map((o) => (o.id === orderId ? { ...o, status: nextStatus } : o)),
-    }));
-    get().pushToast({
-      title: nextStatus === 'HELD' ? 'Bill Placed on Hold' : 'Bill Resumed',
-      description: `${order.orderNumber} is now ${nextStatus.toLowerCase()}.`,
-      variant: 'info',
-    });
+  holdOrResumeOrder: async (orderId) => {
+    try {
+      const res = await get().apiFetch(`/api/pos/orders/${orderId}/hold`, {
+        method: 'PATCH',
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Unable to update bill hold state.');
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: data.status === 'HELD' ? 'Bill Placed on Hold' : 'Bill Resumed',
+        description: `Order status updated to ${String(data.status).toLowerCase()}.`,
+        variant: 'info',
+      });
+    } catch (error) {
+      get().pushToast({
+        title: 'Hold Toggle Failed',
+        description: error instanceof Error ? error.message : 'Unable to update bill status.',
+        variant: 'error',
+      });
+    }
   },
 
-  recordDemoPayment: ({ orderId, splits, cashierName }) => {
-    const order = get().orders.find((o) => o.id === orderId);
-    if (!order) return;
+  recordPosPayment: async ({ orderId, splits }) => {
+    try {
+      const res = await get().apiFetch(`/api/pos/orders/${orderId}/payments`, {
+        method: 'POST',
+        body: JSON.stringify({ splits }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Unable to record payment.');
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: data.fullyPaid ? 'Payment Settled' : 'Partial Payment Recorded',
+        description: `${data.orderNumber} updated (${data.fullyPaid ? 'Table moved to Cleaning' : 'Balance remains'}).`,
+        variant: 'success',
+      });
+      return true;
+    } catch (error) {
+      get().pushToast({
+        title: 'Payment Failed',
+        description: error instanceof Error ? error.message : 'Unable to record payment.',
+        variant: 'error',
+      });
+      return false;
+    }
+  },
 
-    const totalSplit = splits.reduce((acc, sp) => acc + sp.amountRs, 0);
-    if (totalSplit <= 0) return;
+  voidOrRefundOrder: async ({
+    orderId,
+    reason,
+    refundMethod,
+    managerEmail,
+    managerPassword,
+  }) => {
+    try {
+      const res = await get().apiFetch(`/api/pos/orders/${orderId}/void-or-refund`, {
+        method: 'POST',
+        body: JSON.stringify({
+          reason,
+          refundMethod,
+          managerEmail: managerEmail || undefined,
+          managerPassword: managerPassword || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Unable to void or refund order.');
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: data.refundedRs > 0 ? 'Refund & Void Completed' : 'Order Voided',
+        description: `${data.orderNumber} voided${data.refundedRs > 0 ? ` (Rs. ${data.refundedRs} refunded)` : ''}.`,
+        variant: 'success',
+      });
+      return true;
+    } catch (error) {
+      get().pushToast({
+        title: 'Void / Refund Failed',
+        description: error instanceof Error ? error.message : 'Authorization failed.',
+        variant: 'error',
+      });
+      return false;
+    }
+  },
 
-    const breakdown = calculateBillBreakdown(
-      order.items,
-      order.discountPercent,
-      order.taxPercent,
-      order.serviceChargePercent
-    );
+  openCashSession: async (openingBalanceRs) => {
+    try {
+      const res = await get().apiFetch('/api/pos/cash-session/open', {
+        method: 'POST',
+        body: JSON.stringify({ openingBalanceRs }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Unable to open shift cash drawer.');
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: 'Shift Drawer Opened',
+        description: `Session ${data.sessionCode} started.`,
+        variant: 'success',
+      });
+      return true;
+    } catch (error) {
+      get().pushToast({
+        title: 'Drawer Open Failed',
+        description: error instanceof Error ? error.message : 'Unable to open drawer.',
+        variant: 'error',
+      });
+      return false;
+    }
+  },
 
-    const newPaidAmount = order.paidAmountRs + totalSplit;
-    const fullyPaid = newPaidAmount >= breakdown.grandTotalRs;
+  recordCashPaidOut: async ({ amountRs, reason }) => {
+    try {
+      const res = await get().apiFetch('/api/pos/cash-session/paid-out', {
+        method: 'POST',
+        body: JSON.stringify({ amountRs, reason }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Unable to record cash payout.');
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: 'Cash Paid Out Recorded',
+        description: `Drawer updated and logged to audit trail.`,
+        variant: 'info',
+      });
+      return true;
+    } catch (error) {
+      get().pushToast({
+        title: 'Paid Out Failed',
+        description: error instanceof Error ? error.message : 'Unable to record payout.',
+        variant: 'error',
+      });
+      return false;
+    }
+  },
 
-    const newRecords: PaymentRecord[] = splits.map((sp, i) => ({
-      id: `pay-${Date.now()}-${i}`,
-      invoiceNumber: order.invoiceNumber ?? `INV-${order.orderNumber}`,
-      orderNumber: order.orderNumber,
-      tableNumber: order.tableNumber ?? 'Takeaway',
-      amountRs: sp.amountRs,
-      method: sp.method,
-      reference: sp.reference,
-      cashierName,
-      timestamp: 'Just now',
-    }));
-
-    const cashAdded = splits
-      .filter((s) => s.method === 'CASH')
-      .reduce((acc, s) => acc + s.amountRs, 0);
-    const cardAdded = splits
-      .filter((s) => s.method === 'CARD')
-      .reduce((acc, s) => acc + s.amountRs, 0);
-    const bankAdded = splits
-      .filter((s) => s.method === 'BANK_TRANSFER' || s.method === 'DIGITAL_WALLET')
-      .reduce((acc, s) => acc + s.amountRs, 0);
-
-    set((s) => ({
-      orders: s.orders.map((o) =>
-        o.id === orderId
-          ? {
-              ...o,
-              paidAmountRs: newPaidAmount,
-              status: fullyPaid ? 'PAID' : 'BILLING',
-            }
-          : o
-      ),
-      payments: [...newRecords, ...s.payments],
-      cashSession: {
-        ...s.cashSession,
-        cashReceivedRs: s.cashSession.cashReceivedRs + cashAdded,
-        cardSalesRs: s.cashSession.cardSalesRs + cardAdded,
-        bankTransferRs: s.cashSession.bankTransferRs + bankAdded,
-      },
-      tables:
-        fullyPaid && order.tableId
-          ? s.tables.map((t) =>
-              t.id === order.tableId
-                ? {
-                    ...t,
-                    status: 'CLEANING',
-                    guestCount: 0,
-                    activeOrderId: undefined,
-                    seatedAt: 'Paid just now',
-                  }
-                : t
-            )
-          : s.tables,
-    }));
-
-    get().pushToast({
-      title: fullyPaid ? 'Payment Settled' : 'Partial Payment Recorded',
-      description: `${order.orderNumber} updated (${fullyPaid ? 'Table moved to Cleaning' : 'Balance remains'}).`,
-      variant: 'success',
-    });
+  closeCashSession: async (actualClosingRs) => {
+    try {
+      const res = await get().apiFetch('/api/pos/cash-session/close', {
+        method: 'POST',
+        body: JSON.stringify({ actualClosingRs }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Unable to close cash drawer.');
+      await get().fetchBootstrap();
+      get().pushToast({
+        title: 'Shift Cash Drawer Closed',
+        description: `${data.sessionCode} closed (Variance Rs. ${data.varianceRs}).`,
+        variant: 'success',
+      });
+      return true;
+    } catch (error) {
+      get().pushToast({
+        title: 'Shift Close Failed',
+        description: error instanceof Error ? error.message : 'Unable to close drawer.',
+        variant: 'error',
+      });
+      return false;
+    }
   },
 }));

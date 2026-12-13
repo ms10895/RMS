@@ -1,5 +1,7 @@
 import React, { useEffect } from 'react';
+import { Flame } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { LoginScreen } from './components/auth/LoginScreen';
 import { CashierDashboard } from './components/dashboards/CashierDashboard';
 import { FloorDashboard } from './components/dashboards/FloorDashboard';
 import { KitchenDashboard } from './components/dashboards/KitchenDashboard';
@@ -7,8 +9,16 @@ import { OwnerDashboard } from './components/dashboards/OwnerDashboard';
 import { WaiterDashboard } from './components/dashboards/WaiterDashboard';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
+import { AuditLogsView } from './components/modules/AuditLogsView';
+import { CustomersView } from './components/modules/CustomersView';
+import { ExpensesView } from './components/modules/ExpensesView';
+import { MenuManagementView } from './components/modules/MenuManagementView';
+import { ReportsView } from './components/modules/ReportsView';
+import { RestaurantSettingsView } from './components/modules/RestaurantSettingsView';
+import { UsersRolesView } from './components/modules/UsersRolesView';
 import { SharedModuleView } from './components/SharedModuleView';
 import { ToastContainer } from './components/ui/Primitives';
+import { canAccessRoute } from './lib/permissions';
 import { cn } from './lib/utils';
 import { useRmsStore } from './store/useRmsStore';
 import type { ModuleRoute } from './types/rms';
@@ -22,11 +32,19 @@ const QUICK_DASHBOARD_TABS: { route: ModuleRoute; label: string }[] = [
 ];
 
 export default function App() {
-  const { theme, activeRoute, setActiveRoute, fetchBootstrap } = useRmsStore();
+  const {
+    theme,
+    activeRoute,
+    activeRole,
+    setActiveRoute,
+    authReady,
+    authUser,
+    checkAuthStatus,
+  } = useRmsStore();
 
   useEffect(() => {
-    void fetchBootstrap();
-  }, [fetchBootstrap]);
+    void checkAuthStatus();
+  }, [checkAuthStatus]);
 
   // Sync light / dark / system theme onto document.documentElement
   useEffect(() => {
@@ -43,6 +61,34 @@ export default function App() {
     return () => media.removeEventListener('change', applyTheme);
   }, [theme]);
 
+  if (!authReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F8F8F8] dark:bg-[#0A0A0A] text-[#0A0A0A] dark:text-white">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-12 h-12 rounded-2xl bg-ember-gradient flex items-center justify-center shadow-lg">
+            <Flame className="w-6 h-6 text-[#FF8C32]" />
+          </div>
+          <p className="text-xs font-medium text-neutral-500">
+            Checking EmberPlate security gateway...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <>
+        <LoginScreen />
+        <ToastContainer />
+      </>
+    );
+  }
+
+  const allowedQuickTabs = QUICK_DASHBOARD_TABS.filter((tab) =>
+    canAccessRoute(activeRole, tab.route)
+  );
+
   const renderActiveView = () => {
     switch (activeRoute) {
       case 'owner':
@@ -55,6 +101,22 @@ export default function App() {
         return <KitchenDashboard />;
       case 'pos':
         return <CashierDashboard />;
+      case 'menu':
+        return <MenuManagementView />;
+      case 'customers':
+        return <CustomersView />;
+      case 'expenses':
+        return <ExpensesView />;
+      case 'reports':
+        return <ReportsView />;
+      case 'settings':
+        return <RestaurantSettingsView />;
+      case 'users-roles':
+        return <UsersRolesView initialTab="accounts" />;
+      case 'employees':
+        return <UsersRolesView initialTab="roster" />;
+      case 'audit-logs':
+        return <AuditLogsView />;
       default:
         return <SharedModuleView route={activeRoute} />;
     }
@@ -67,23 +129,25 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0">
         <Header />
 
-        {/* Mobile/Tablet Quick Switcher across the 5 Dashboards */}
-        <div className="lg:hidden px-4 py-2.5 bg-white dark:bg-[#0A0A0A] border-b border-neutral-200 dark:border-neutral-800 overflow-x-auto flex items-center gap-1.5">
-          {QUICK_DASHBOARD_TABS.map((tab) => (
-            <button
-              key={tab.route}
-              onClick={() => setActiveRoute(tab.route)}
-              className={cn(
-                'px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors',
-                activeRoute === tab.route
-                  ? 'bg-[#FF6B00] text-white'
-                  : 'bg-neutral-100 dark:bg-[#111111] text-neutral-600 dark:text-neutral-300'
-              )}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        {/* Mobile/Tablet Quick Switcher across permitted Dashboards */}
+        {allowedQuickTabs.length > 1 && (
+          <div className="lg:hidden px-4 py-2.5 bg-white dark:bg-[#0A0A0A] border-b border-neutral-200 dark:border-neutral-800 overflow-x-auto flex items-center gap-1.5">
+            {allowedQuickTabs.map((tab) => (
+              <button
+                key={tab.route}
+                onClick={() => setActiveRoute(tab.route)}
+                className={cn(
+                  'px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors',
+                  activeRoute === tab.route
+                    ? 'bg-[#FF6B00] text-white'
+                    : 'bg-neutral-100 dark:bg-[#111111] text-neutral-600 dark:text-neutral-300'
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1600px] w-full mx-auto">
           <AnimatePresence mode="wait">

@@ -3,6 +3,7 @@ import {
   Banknote,
   CreditCard,
   Landmark,
+  Lock,
   PauseCircle,
   PlayCircle,
   Plus,
@@ -12,9 +13,9 @@ import {
   ShieldAlert,
   Smartphone,
   Trash2,
+  Unlock,
   Wallet,
 } from 'lucide-react';
-import { RESTAURANT_INFO } from '../../data/demoData';
 import { calculateBillBreakdown, formatPKR } from '../../lib/currency';
 import { cn } from '../../lib/utils';
 import { useRmsStore } from '../../store/useRmsStore';
@@ -34,6 +35,8 @@ const PAYMENT_METHODS: {
 
 export const CashierDashboard: React.FC = () => {
   const {
+    authUser,
+    restaurantConfig,
     orders,
     payments,
     cashSession,
@@ -41,24 +44,40 @@ export const CashierDashboard: React.FC = () => {
     setPosActiveOrder,
     applyOrderDiscount,
     holdOrResumeOrder,
-    recordDemoPayment,
-    pushToast,
+    recordPosPayment,
+    voidOrRefundOrder,
+    openCashSession,
+    recordCashPaidOut,
+    closeCashSession,
   } = useRmsStore();
 
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'HELD' | 'PAID'>('ACTIVE');
+  const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'HELD' | 'PAID' | 'VOIDED'>('ACTIVE');
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethod>('CASH');
   const [paymentAmountInput, setPaymentAmountInput] = useState<string>('');
   const [paymentRef, setPaymentRef] = useState('');
   const [splitLines, setSplitLines] = useState<
     { id: string; method: PaymentMethod; amountRs: number; reference?: string }[]
   >([]);
+  const [submittingPayment, setSubmittingPayment] = useState(false);
 
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [drawerModalOpen, setDrawerModalOpen] = useState(false);
   const [voidModalOpen, setVoidModalOpen] = useState(false);
+
+  // Void / Refund state
   const [voidReason, setVoidReason] = useState('');
-  const [actualClosingCash, setActualClosingCash] = useState('70000');
+  const [refundMethod, setRefundMethod] = useState<PaymentMethod>('CASH');
+  const [managerEmail, setManagerEmail] = useState('');
+  const [managerPassword, setManagerPassword] = useState('');
+  const [submittingVoid, setSubmittingVoid] = useState(false);
+
+  // Cash Drawer state
+  const [openingFloatInput, setOpeningFloatInput] = useState('25000');
+  const [paidOutAmountInput, setPaidOutAmountInput] = useState('');
+  const [paidOutReason, setPaidOutReason] = useState('');
+  const [actualClosingCash, setActualClosingCash] = useState('');
+  const [drawerBusy, setDrawerBusy] = useState(false);
 
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -76,7 +95,8 @@ export const CashierDashboard: React.FC = () => {
     });
   }, [orders, statusFilter, search]);
 
-  const activeOrder = orders.find((o) => o.id === posActiveOrderId) ?? filteredOrders[0] ?? orders[0];
+  const activeOrder =
+    orders.find((o) => o.id === posActiveOrderId) ?? filteredOrders[0] ?? orders[0];
 
   const breakdown = useMemo(() => {
     if (!activeOrder) return null;
@@ -104,7 +124,7 @@ export const CashierDashboard: React.FC = () => {
     setSplitLines((prev) => [
       ...prev,
       {
-        id: `sp-${Date.now()}`,
+        id: `sp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         method: selectedMethod,
         amountRs: amt,
         reference: paymentRef.trim() || undefined,
@@ -114,8 +134,8 @@ export const CashierDashboard: React.FC = () => {
     setPaymentRef('');
   };
 
-  const handleCompletePayment = () => {
-    if (!activeOrder || remainingBalanceRs <= 0) return;
+  const handleCompletePayment = async () => {
+    if (!activeOrder || remainingBalanceRs <= 0 || submittingPayment) return;
     const splitsToSubmit =
       splitLines.length > 0
         ? splitLines.map((s) => ({
@@ -126,33 +146,102 @@ export const CashierDashboard: React.FC = () => {
         : [
             {
               method: selectedMethod,
-              amountRs: Math.min(remainingBalanceRs, Math.round(Number(paymentAmountInput) || remainingBalanceRs)),
+              amountRs: Math.min(
+                remainingBalanceRs,
+                Math.round(Number(paymentAmountInput) || remainingBalanceRs)
+              ),
               reference: paymentRef.trim() || undefined,
             },
           ];
 
-    recordDemoPayment({
+    setSubmittingPayment(true);
+    const ok = await recordPosPayment({
       orderId: activeOrder.id,
       splits: splitsToSubmit,
-      cashierName: cashSession.cashierName,
     });
-    setSplitLines([]);
-    setPaymentAmountInput('');
-    setPaymentRef('');
+    setSubmittingPayment(false);
+    if (ok) {
+      setSplitLines([]);
+      setPaymentAmountInput('');
+      setPaymentRef('');
+    }
   };
 
-  const expectedCashRs =
-    cashSession.openingBalanceRs +
-    cashSession.cashReceivedRs -
-    cashSession.cashPaidOutRs;
-  const cashDifferenceRs = (Number(actualClosingCash) || 0) - expectedCashRs;
+  const isManagerialRole =
+    authUser?.role === 'OWNER' || authUser?.role === 'ADMIN' || authUser?.role === 'MANAGER';
+
+  const handleConfirmVoidOrRefund = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeOrder || voidReason.trim().length < 4 || submittingVoid) return;
+    setSubmittingVoid(true);
+    const ok = await voidOrRefundOrder({
+      orderId: activeOrder.id,
+      reason: voidReason.trim(),
+      refundMethod,
+      managerEmail: isManagerialRole ? undefined : managerEmail.trim(),
+      managerPassword: isManagerialRole ? undefined : managerPassword,
+    });
+    setSubmittingVoid(false);
+    if (ok) {
+      setVoidModalOpen(false);
+      setVoidReason('');
+      setManagerPassword('');
+    }
+  };
+
+  const expectedCashRs = cashSession
+    ? cashSession.openingBalanceRs + cashSession.cashReceivedRs - cashSession.cashPaidOutRs
+    : 0;
+  const countedCashNumeric =
+    actualClosingCash.trim() === '' ? expectedCashRs : Number(actualClosingCash) || 0;
+  const cashDifferenceRs = countedCashNumeric - expectedCashRs;
+
+  const handleOpenDrawerModal = () => {
+    if (cashSession) {
+      setActualClosingCash(String(expectedCashRs));
+    }
+    setDrawerModalOpen(true);
+  };
+
+  const handleOpenShift = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (drawerBusy) return;
+    setDrawerBusy(true);
+    await openCashSession(Math.max(0, Number(openingFloatInput) || 0));
+    setDrawerBusy(false);
+  };
+
+  const handleCashPaidOut = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = Number(paidOutAmountInput);
+    if (!amt || amt <= 0 || paidOutReason.trim().length < 3 || drawerBusy) return;
+    setDrawerBusy(true);
+    const ok = await recordCashPaidOut({ amountRs: amt, reason: paidOutReason.trim() });
+    setDrawerBusy(false);
+    if (ok) {
+      setPaidOutAmountInput('');
+      setPaidOutReason('');
+    }
+  };
+
+  const handleCloseShift = async () => {
+    if (!cashSession || drawerBusy) return;
+    setDrawerBusy(true);
+    const ok = await closeCashSession(Math.max(0, countedCashNumeric));
+    setDrawerBusy(false);
+    if (ok) {
+      setDrawerModalOpen(false);
+    }
+  };
+
+  const isOrderLocked = activeOrder?.status === 'PAID' || activeOrder?.status === 'VOIDED';
 
   return (
     <div className="space-y-6">
       {/* Top Action Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-neutral-200/70 dark:bg-[#111111] border border-neutral-200 dark:border-neutral-800">
-          {(['ACTIVE', 'HELD', 'PAID'] as const).map((tab) => (
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-neutral-200/70 dark:bg-[#111111] border border-neutral-200 dark:border-neutral-800 overflow-x-auto">
+          {(['ACTIVE', 'HELD', 'PAID', 'VOIDED'] as const).map((tab) => (
             <button
               key={tab}
               onClick={() => setStatusFilter(tab)}
@@ -163,14 +252,24 @@ export const CashierDashboard: React.FC = () => {
                   : 'text-neutral-600 dark:text-neutral-400 hover:text-[#0A0A0A] dark:hover:text-white'
               )}
             >
-              {tab === 'ACTIVE' ? 'Open & Billing' : tab === 'HELD' ? 'Held Bills' : 'Settled'}
+              {tab === 'ACTIVE'
+                ? 'Open & Billing'
+                : tab === 'HELD'
+                  ? 'Held Bills'
+                  : tab === 'PAID'
+                    ? 'Settled'
+                    : 'Voided'}
             </button>
           ))}
         </div>
 
-        <Button variant="outline" onClick={() => setDrawerModalOpen(true)}>
+        <Button variant="outline" onClick={handleOpenDrawerModal}>
           <Wallet className="w-4 h-4 text-[#FF6B00]" />
-          <span>Shift Cash Drawer · Expected {formatPKR(expectedCashRs)}</span>
+          <span>
+            {cashSession
+              ? `Shift Cash Drawer · Expected ${formatPKR(expectedCashRs)}`
+              : 'Shift Closed · Open Cash Drawer'}
+          </span>
         </Button>
       </div>
 
@@ -229,11 +328,13 @@ export const CashierDashboard: React.FC = () => {
                         tone={
                           ord.status === 'PAID'
                             ? 'emerald'
-                            : ord.status === 'BILLING'
-                              ? 'amber'
-                              : ord.status === 'HELD'
-                                ? 'neutral'
-                                : 'orange'
+                            : ord.status === 'VOIDED'
+                              ? 'red'
+                              : ord.status === 'BILLING'
+                                ? 'amber'
+                                : ord.status === 'HELD'
+                                  ? 'neutral'
+                                  : 'orange'
                         }
                         label={ord.status}
                       />
@@ -241,7 +342,11 @@ export const CashierDashboard: React.FC = () => {
                     <div className="mt-2 flex items-center justify-between text-xs text-neutral-500 dark:text-neutral-400">
                       <span>{ord.invoiceNumber}</span>
                       <span className="font-mono-tabular font-bold text-[#0A0A0A] dark:text-white">
-                        {bal > 0 ? `Due ${formatPKR(bal)}` : `Paid ${formatPKR(bill.grandTotalRs)}`}
+                        {ord.status === 'VOIDED'
+                          ? 'Voided'
+                          : bal > 0
+                            ? `Due ${formatPKR(bal)}`
+                            : `Paid ${formatPKR(bill.grandTotalRs)}`}
                       </span>
                     </div>
                   </button>
@@ -271,23 +376,25 @@ export const CashierDashboard: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => holdOrResumeOrder(activeOrder.id)}
-                  >
-                    {activeOrder.status === 'HELD' ? (
-                      <>
-                        <PlayCircle className="w-3.5 h-3.5" />
-                        <span>Resume</span>
-                      </>
-                    ) : (
-                      <>
-                        <PauseCircle className="w-3.5 h-3.5" />
-                        <span>Hold Bill</span>
-                      </>
-                    )}
-                  </Button>
+                  {!isOrderLocked && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void holdOrResumeOrder(activeOrder.id)}
+                    >
+                      {activeOrder.status === 'HELD' ? (
+                        <>
+                          <PlayCircle className="w-3.5 h-3.5" />
+                          <span>Resume</span>
+                        </>
+                      ) : (
+                        <>
+                          <PauseCircle className="w-3.5 h-3.5" />
+                          <span>Hold Bill</span>
+                        </>
+                      )}
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"
@@ -324,6 +431,11 @@ export const CashierDashboard: React.FC = () => {
                                 {item.variantName}
                               </span>
                             )}
+                            {item.modifiers.length > 0 && (
+                              <span className="block text-[11px] text-[#FF6B00]">
+                                + {item.modifiers.map((m) => m.name).join(', ')}
+                              </span>
+                            )}
                           </td>
                           <td className="py-2.5 px-2 text-right font-mono-tabular">
                             {item.quantity}
@@ -347,9 +459,11 @@ export const CashierDashboard: React.FC = () => {
                   {[0, 5, 10, 15].map((pct) => (
                     <button
                       key={pct}
-                      onClick={() => applyOrderDiscount(activeOrder.id, pct)}
+                      disabled={isOrderLocked}
+                      onClick={() => void applyOrderDiscount(activeOrder.id, pct)}
                       className={cn(
-                        'px-2.5 py-1 rounded-lg text-xs font-mono-tabular font-semibold border cursor-pointer transition-colors',
+                        'px-2.5 py-1 rounded-lg text-xs font-mono-tabular font-semibold border transition-colors',
+                        isOrderLocked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer',
                         activeOrder.discountPercent === pct
                           ? 'bg-[#FF6B00] text-white border-transparent'
                           : 'border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300'
@@ -397,7 +511,9 @@ export const CashierDashboard: React.FC = () => {
                 )}
                 <div className="flex justify-between text-base font-extrabold text-[#FF6B00] pt-1">
                   <span>Balance Due</span>
-                  <span className="font-mono-tabular">{formatPKR(remainingBalanceRs)}</span>
+                  <span className="font-mono-tabular">
+                    {activeOrder.status === 'VOIDED' ? formatPKR(0) : formatPKR(remainingBalanceRs)}
+                  </span>
                 </div>
               </div>
             </Card>
@@ -443,12 +559,18 @@ export const CashierDashboard: React.FC = () => {
                     <input
                       type="number"
                       min={0}
+                      disabled={isOrderLocked || remainingBalanceRs <= 0}
                       value={paymentAmountInput}
                       onChange={(e) => setPaymentAmountInput(e.target.value)}
                       placeholder={String(remainingBalanceRs)}
                       className="flex-1 h-10 px-3 rounded-xl text-sm font-mono-tabular bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800 text-[#0A0A0A] dark:text-white focus:outline-none focus:border-[#FF6B00]"
                     />
-                    <Button variant="outline" size="md" onClick={handleAddSplitLine}>
+                    <Button
+                      variant="outline"
+                      size="md"
+                      disabled={isOrderLocked || remainingBalanceRs <= 0}
+                      onClick={handleAddSplitLine}
+                    >
                       <Plus className="w-4 h-4" />
                       <span>Split</span>
                     </Button>
@@ -506,25 +628,43 @@ export const CashierDashboard: React.FC = () => {
                   variant="primary"
                   size="lg"
                   className="w-full"
-                  disabled={remainingBalanceRs <= 0 || effectivePayAmount <= 0}
-                  onClick={handleCompletePayment}
+                  disabled={
+                    submittingPayment ||
+                    isOrderLocked ||
+                    activeOrder.status === 'HELD' ||
+                    remainingBalanceRs <= 0 ||
+                    effectivePayAmount <= 0
+                  }
+                  onClick={() => void handleCompletePayment()}
                 >
                   <span>
-                    {remainingBalanceRs <= 0
-                      ? 'Order Settled'
-                      : `Complete Payment · ${formatPKR(Math.min(remainingBalanceRs, effectivePayAmount))}`}
+                    {submittingPayment
+                      ? 'Processing Payment...'
+                      : activeOrder.status === 'VOIDED'
+                        ? 'Order Voided'
+                        : activeOrder.status === 'HELD'
+                          ? 'Resume Bill to Pay'
+                          : remainingBalanceRs <= 0
+                            ? 'Order Settled'
+                            : `Complete Payment · ${formatPKR(Math.min(remainingBalanceRs, effectivePayAmount))}`}
                   </span>
                 </Button>
 
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="w-full text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
-                  onClick={() => setVoidModalOpen(true)}
-                >
-                  <ShieldAlert className="w-3.5 h-3.5" />
-                  <span>Void / Refund (Manager Auth)</span>
-                </Button>
+                {activeOrder.status !== 'VOIDED' && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="w-full text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+                    onClick={() => setVoidModalOpen(true)}
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <span>
+                      {activeOrder.paidAmountRs > 0
+                        ? 'Void & Refund (Manager Auth)'
+                        : 'Void Order (Manager Auth)'}
+                    </span>
+                  </Button>
+                )}
               </div>
 
               {/* Recent Payments Mini Ledger */}
@@ -532,21 +672,33 @@ export const CashierDashboard: React.FC = () => {
                 <p className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
                   Recent Shift Transactions
                 </p>
-                <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                  {payments.slice(0, 4).map((p) => (
-                    <div
-                      key={p.id}
-                      className="flex items-center justify-between text-xs py-1"
-                    >
-                      <span className="text-neutral-600 dark:text-neutral-300 truncate">
-                        {p.tableNumber} · {p.method}
-                      </span>
-                      <span className="font-mono-tabular font-semibold text-[#0A0A0A] dark:text-white">
-                        {formatPKR(p.amountRs)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                {payments.length === 0 ? (
+                  <p className="text-xs text-neutral-400 py-2">No transactions recorded yet.</p>
+                ) : (
+                  <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                    {payments.slice(0, 6).map((p) => (
+                      <div
+                        key={p.id}
+                        className="flex items-center justify-between text-xs py-1 gap-2"
+                      >
+                        <span className="text-neutral-600 dark:text-neutral-300 truncate">
+                          {p.tableNumber} · {p.method}
+                          {p.isRefund ? ' (Refund)' : ''}
+                        </span>
+                        <span
+                          className={cn(
+                            'font-mono-tabular font-semibold shrink-0',
+                            p.isRefund
+                              ? 'text-red-500'
+                              : 'text-[#0A0A0A] dark:text-white'
+                          )}
+                        >
+                          {p.isRefund ? `-${formatPKR(p.amountRs)}` : formatPKR(p.amountRs)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </Card>
           </div>
@@ -564,31 +716,50 @@ export const CashierDashboard: React.FC = () => {
           <div className="space-y-4">
             <div className="p-5 rounded-xl bg-white text-[#0A0A0A] border border-neutral-200 font-mono-tabular text-xs space-y-3">
               <div className="text-center border-b border-dashed border-neutral-300 pb-3">
-                <p className="text-sm font-bold">{RESTAURANT_INFO.name}</p>
-                <p>{RESTAURANT_INFO.address}</p>
+                <p className="text-sm font-bold">{restaurantConfig.name}</p>
+                {restaurantConfig.address && <p>{restaurantConfig.address}</p>}
                 <p>
-                  {RESTAURANT_INFO.phone} · {RESTAURANT_INFO.ntn}
+                  {restaurantConfig.phone ?? ''}
+                  {restaurantConfig.ntn ? ` · ${restaurantConfig.ntn}` : ''}
                 </p>
               </div>
               <div className="flex justify-between">
                 <span>Inv: {activeOrder.invoiceNumber}</span>
-                <span>Table: {activeOrder.tableNumber}</span>
+                <span>Table: {activeOrder.tableNumber ?? activeOrder.orderType}</span>
               </div>
-              <div className="border-y border-dashed border-neutral-300 py-2 space-y-1">
-                {activeOrder.items.map((it) => (
-                  <div key={it.id} className="flex justify-between">
-                    <span>
-                      {it.quantity}x {it.name}
-                    </span>
-                    <span>{formatPKR(it.unitPriceRs * it.quantity)}</span>
-                  </div>
-                ))}
+              <div className="border-y border-dashed border-neutral-300 py-2 space-y-1.5">
+                {activeOrder.items.map((it) => {
+                  const modSum = it.modifiers.reduce((s, m) => s + m.priceRs, 0);
+                  const lineTotal = (it.unitPriceRs + modSum) * it.quantity;
+                  return (
+                    <div key={it.id} className="space-y-0.5">
+                      <div className="flex justify-between">
+                        <span>
+                          {it.quantity}x {it.name}
+                          {it.variantName ? ` (${it.variantName})` : ''}
+                        </span>
+                        <span>{formatPKR(lineTotal)}</span>
+                      </div>
+                      {it.modifiers.length > 0 && (
+                        <p className="text-[10px] text-neutral-500 pl-3">
+                          + {it.modifiers.map((m) => m.name).join(', ')}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
               <div className="space-y-1">
                 <div className="flex justify-between">
                   <span>Subtotal</span>
                   <span>{formatPKR(breakdown.subtotalRs)}</span>
                 </div>
+                {breakdown.discountRs > 0 && (
+                  <div className="flex justify-between">
+                    <span>Discount ({activeOrder.discountPercent}%)</span>
+                    <span>-{formatPKR(breakdown.discountRs)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span>GST ({activeOrder.taxPercent}%)</span>
                   <span>{formatPKR(breakdown.taxRs)}</span>
@@ -601,6 +772,12 @@ export const CashierDashboard: React.FC = () => {
                   <span>GRAND TOTAL</span>
                   <span>{formatPKR(breakdown.grandTotalRs)}</span>
                 </div>
+                {activeOrder.paidAmountRs > 0 && (
+                  <div className="flex justify-between pt-1">
+                    <span>Paid</span>
+                    <span>{formatPKR(activeOrder.paidAmountRs)}</span>
+                  </div>
+                )}
               </div>
             </div>
             <div className="flex justify-end gap-2">
@@ -621,65 +798,168 @@ export const CashierDashboard: React.FC = () => {
         )}
       </ModalDialog>
 
-      {/* Cash Drawer Shift Closing Modal */}
+      {/* Cash Drawer Shift Closing / Opening Modal */}
       <ModalDialog
         open={drawerModalOpen}
         onClose={() => setDrawerModalOpen(false)}
         title="Cashier Shift Cash Management"
-        subtitle={`${cashSession.sessionId} · Opened ${cashSession.openedAt} by ${cashSession.cashierName}`}
+        subtitle={
+          cashSession
+            ? `${cashSession.sessionId} · Opened ${cashSession.openedAt} by ${cashSession.cashierName}`
+            : 'No open cash drawer session on this shift'
+        }
       >
-        <div className="space-y-4 text-xs">
-          <div className="grid grid-cols-2 gap-3">
-            <div className="p-3.5 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
-              <span className="text-neutral-500">Opening Float</span>
-              <p className="text-base font-bold font-mono-tabular mt-1">
-                {formatPKR(cashSession.openingBalanceRs)}
-              </p>
+        {cashSession ? (
+          <div className="space-y-5 text-xs">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3.5 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
+                <span className="text-neutral-500">Opening Float</span>
+                <p className="text-base font-bold font-mono-tabular mt-1">
+                  {formatPKR(cashSession.openingBalanceRs)}
+                </p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
+                <span className="text-neutral-500">Cash Received</span>
+                <p className="text-base font-bold font-mono-tabular text-emerald-600 mt-1">
+                  +{formatPKR(cashSession.cashReceivedRs)}
+                </p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
+                <span className="text-neutral-500">Cash Paid Out</span>
+                <p className="text-base font-bold font-mono-tabular text-red-500 mt-1">
+                  -{formatPKR(cashSession.cashPaidOutRs)}
+                </p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-[#FFF0E5] dark:bg-[#FF6B00]/15">
+                <span className="text-[#C84E00] dark:text-[#FF8C32]">Expected Cash</span>
+                <p className="text-base font-bold font-mono-tabular text-[#FF6B00] mt-1">
+                  {formatPKR(expectedCashRs)}
+                </p>
+              </div>
             </div>
-            <div className="p-3.5 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
-              <span className="text-neutral-500">Cash Received</span>
-              <p className="text-base font-bold font-mono-tabular text-emerald-600 mt-1">
-                +{formatPKR(cashSession.cashReceivedRs)}
-              </p>
-            </div>
-            <div className="p-3.5 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C]">
-              <span className="text-neutral-500">Cash Paid Out</span>
-              <p className="text-base font-bold font-mono-tabular text-red-500 mt-1">
-                -{formatPKR(cashSession.cashPaidOutRs)}
-              </p>
-            </div>
-            <div className="p-3.5 rounded-xl bg-[#FFF0E5] dark:bg-[#FF6B00]/15">
-              <span className="text-[#C84E00] dark:text-[#FF8C32]">Expected Cash</span>
-              <p className="text-base font-bold font-mono-tabular text-[#FF6B00] mt-1">
-                {formatPKR(expectedCashRs)}
-              </p>
-            </div>
-          </div>
 
-          <div className="space-y-1.5">
-            <label className="font-semibold text-neutral-600 dark:text-neutral-300">
-              Actual Counted Closing Cash (PKR)
-            </label>
-            <input
-              type="number"
-              value={actualClosingCash}
-              onChange={(e) => setActualClosingCash(e.target.value)}
-              className="w-full h-10 px-3 rounded-xl font-mono-tabular text-sm bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
-            />
-            <p className="font-mono-tabular">
-              Variance:{' '}
-              <span
-                className={
-                  cashDifferenceRs === 0
-                    ? 'text-emerald-600 font-bold'
-                    : 'text-[#FF6B00] font-bold'
-                }
-              >
-                {formatPKR(cashDifferenceRs)}
-              </span>
-            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3 rounded-xl border border-neutral-200 dark:border-neutral-800">
+                <span className="text-neutral-500">Card Sales</span>
+                <p className="text-sm font-bold font-mono-tabular mt-0.5">
+                  {formatPKR(cashSession.cardSalesRs)}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl border border-neutral-200 dark:border-neutral-800">
+                <span className="text-neutral-500">Bank / Wallet</span>
+                <p className="text-sm font-bold font-mono-tabular mt-0.5">
+                  {formatPKR(cashSession.bankTransferRs)}
+                </p>
+              </div>
+            </div>
+
+            {/* Record Cash Paid Out */}
+            <form
+              onSubmit={(e) => void handleCashPaidOut(e)}
+              className="p-3.5 rounded-xl border border-neutral-200 dark:border-neutral-800 space-y-2.5"
+            >
+              <p className="font-semibold text-[#0A0A0A] dark:text-white">
+                Record Petty Cash / Drawer Payout
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  value={paidOutAmountInput}
+                  onChange={(e) => setPaidOutAmountInput(e.target.value)}
+                  placeholder="Amount (PKR)"
+                  className="h-9 px-3 rounded-lg bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800 font-mono-tabular"
+                />
+                <input
+                  type="text"
+                  value={paidOutReason}
+                  onChange={(e) => setPaidOutReason(e.target.value)}
+                  placeholder="Reason (e.g. Ice / Courier)"
+                  className="sm:col-span-2 h-9 px-3 rounded-lg bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
+                />
+              </div>
+              <div className="flex justify-end">
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="outline"
+                  disabled={
+                    drawerBusy ||
+                    !(Number(paidOutAmountInput) > 0) ||
+                    paidOutReason.trim().length < 3
+                  }
+                >
+                  Record Payout
+                </Button>
+              </div>
+            </form>
+
+            {/* Close Shift Reconciliation */}
+            <div className="space-y-2 pt-2 border-t border-neutral-200 dark:border-neutral-800">
+              <label className="font-semibold text-neutral-600 dark:text-neutral-300">
+                Actual Counted Closing Cash (PKR)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={actualClosingCash}
+                onChange={(e) => setActualClosingCash(e.target.value)}
+                className="w-full h-10 px-3 rounded-xl font-mono-tabular text-sm bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
+              />
+              <div className="flex items-center justify-between pt-1">
+                <p className="font-mono-tabular">
+                  Variance:{' '}
+                  <span
+                    className={
+                      cashDifferenceRs === 0
+                        ? 'text-emerald-600 font-bold'
+                        : 'text-[#FF6B00] font-bold'
+                    }
+                  >
+                    {formatPKR(cashDifferenceRs)}
+                  </span>
+                </p>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={drawerBusy}
+                  onClick={() => void handleCloseShift()}
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>{drawerBusy ? 'Closing...' : 'Close Shift Drawer'}</span>
+                </Button>
+              </div>
+            </div>
           </div>
-        </div>
+        ) : (
+          <form onSubmit={(e) => void handleOpenShift(e)} className="space-y-4 text-xs">
+            <p className="text-neutral-500 dark:text-neutral-400">
+              Count the starting cash float in the register drawer to start a new POS shift.
+            </p>
+            <div>
+              <label className="block font-semibold text-neutral-600 dark:text-neutral-300 mb-1.5">
+                Opening Float Balance (PKR)
+              </label>
+              <input
+                type="number"
+                min={0}
+                required
+                value={openingFloatInput}
+                onChange={(e) => setOpeningFloatInput(e.target.value)}
+                className="w-full h-10 px-3 rounded-xl font-mono-tabular text-sm bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" type="button" onClick={() => setDrawerModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button variant="primary" type="submit" disabled={drawerBusy}>
+                <Unlock className="w-3.5 h-3.5" />
+                <span>{drawerBusy ? 'Opening...' : 'Open Shift Drawer'}</span>
+              </Button>
+            </div>
+          </form>
+        )}
       </ModalDialog>
 
       {/* Void / Refund Authorization Modal */}
@@ -687,36 +967,84 @@ export const CashierDashboard: React.FC = () => {
         open={voidModalOpen}
         onClose={() => setVoidModalOpen(false)}
         title="Manager Void / Refund Authorization"
-        subtitle="Audit-logged action (enforced server-side in Phase 8)"
+        subtitle={
+          isManagerialRole
+            ? 'Server-enforced and audit-logged under your managerial role'
+            : 'Requires an active Manager, Admin, or Owner password to authorize'
+        }
       >
-        <div className="space-y-4">
-          <input
-            type="text"
-            value={voidReason}
-            onChange={(e) => setVoidReason(e.target.value)}
-            placeholder="Enter reason for void or refund..."
-            className="w-full h-10 px-3 rounded-xl text-xs bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
-          />
+        <form onSubmit={(e) => void handleConfirmVoidOrRefund(e)} className="space-y-4 text-xs">
+          <div>
+            <label className="block font-semibold text-neutral-600 dark:text-neutral-300 mb-1">
+              Void / Refund Reason
+            </label>
+            <input
+              type="text"
+              required
+              minLength={4}
+              value={voidReason}
+              onChange={(e) => setVoidReason(e.target.value)}
+              placeholder="e.g. Guest cancelled dish / billing error..."
+              className="w-full h-10 px-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
+            />
+          </div>
+
+          {activeOrder && activeOrder.paidAmountRs > 0 && (
+            <div>
+              <label className="block font-semibold text-neutral-600 dark:text-neutral-300 mb-1">
+                Refund Method ({formatPKR(activeOrder.paidAmountRs)} paid)
+              </label>
+              <select
+                value={refundMethod}
+                onChange={(e) => setRefundMethod(e.target.value as PaymentMethod)}
+                className="w-full h-10 px-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
+              >
+                {PAYMENT_METHODS.map((pm) => (
+                  <option key={pm.id} value={pm.id}>
+                    {pm.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {!isManagerialRole && (
+            <div className="p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 space-y-2.5">
+              <p className="font-semibold text-amber-800 dark:text-amber-300">
+                Managerial Override Credentials
+              </p>
+              <input
+                type="email"
+                required
+                value={managerEmail}
+                onChange={(e) => setManagerEmail(e.target.value)}
+                placeholder="Manager / Owner email (e.g. zainab@emberplate.pk)"
+                className="w-full h-9 px-3 rounded-lg bg-white dark:bg-[#111111] border border-neutral-200 dark:border-neutral-800"
+              />
+              <input
+                type="password"
+                required
+                value={managerPassword}
+                onChange={(e) => setManagerPassword(e.target.value)}
+                placeholder="Manager / Owner password"
+                className="w-full h-9 px-3 rounded-lg bg-white dark:bg-[#111111] border border-neutral-200 dark:border-neutral-800"
+              />
+            </div>
+          )}
+
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setVoidModalOpen(false)}>
+            <Button type="button" variant="outline" onClick={() => setVoidModalOpen(false)}>
               Cancel
             </Button>
             <Button
+              type="submit"
               variant="danger"
-              onClick={() => {
-                setVoidModalOpen(false);
-                setVoidReason('');
-                pushToast({
-                  title: 'Void Request Logged (Demo)',
-                  description: 'Full transactional void & refund workflow arrives in Phase 8.',
-                  variant: 'info',
-                });
-              }}
+              disabled={submittingVoid || voidReason.trim().length < 4}
             >
-              Confirm Void Request
+              {submittingVoid ? 'Authorizing...' : 'Confirm Void / Refund'}
             </Button>
           </div>
-        </div>
+        </form>
       </ModalDialog>
     </div>
   );

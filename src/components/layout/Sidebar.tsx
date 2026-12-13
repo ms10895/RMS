@@ -64,6 +64,7 @@ export const Sidebar: React.FC = () => {
     activeRoute,
     setActiveRoute,
     activeRole,
+    authUser,
   } = useRmsStore();
 
   const renderSection = (title: string, items: NavItem[]) => {
@@ -173,7 +174,9 @@ export const Sidebar: React.FC = () => {
               <span className="text-xs font-semibold text-[#0A0A0A] dark:text-white truncate">
                 {ROLE_LABELS[activeRole]}
               </span>
-              <span className="text-[11px] font-mono-tabular text-[#FF6B00]">Phase 1 Demo</span>
+              <span className="text-[11px] font-mono-tabular text-[#FF6B00]">
+                {authUser && authUser.role !== activeRole ? 'Preview' : 'Verified'}
+              </span>
             </div>
           </div>
         )}

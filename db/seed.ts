@@ -39,6 +39,175 @@ export function getDatabaseStatus(): DbStatusCounts {
   };
 }
 
+const PERMISSIONS_CATALOG: [string, string, string, string][] = [
+  ['perm-dashboard-owner', 'dashboard.owner', 'Dashboards', 'View owner executive KPIs and analytics'],
+  ['perm-floor-manage', 'floor.manage', 'Dashboards', 'Manage dining areas, tables, and floor status'],
+  ['perm-orders-take', 'orders.take', 'Dashboards', 'Create dine-in, takeaway, and delivery orders'],
+  ['perm-kitchen-display', 'kitchen.display', 'Dashboards', 'Operate KDS tickets and preparation stages'],
+  ['perm-pos-billing', 'pos.billing', 'Dashboards', 'Process invoices, discounts, splits, and cash sessions'],
+  ['perm-menu-manage', 'menu.manage', 'Operations', 'Manage menu categories, items, variants, and modifiers'],
+  ['perm-inventory-manage', 'inventory.manage', 'Operations', 'Track ingredients, recipes, suppliers, and stock'],
+  ['perm-finance-manage', 'finance.manage', 'Operations', 'Record operating expenses and export financial reports'],
+  ['perm-users-manage', 'users.manage', 'Administration', 'Create staff accounts, assign roles, and toggle access'],
+  ['perm-settings-manage', 'settings.manage', 'Administration', 'Configure restaurant taxes, currency, and local DB'],
+  ['perm-audit-view', 'audit.view', 'Administration', 'Inspect immutable security and transaction audit logs'],
+];
+
+const ROLE_PERMISSION_MAP: Record<string, string[]> = {
+  'role-owner': PERMISSIONS_CATALOG.map((p) => p[0]),
+  'role-admin': PERMISSIONS_CATALOG.map((p) => p[0]),
+  'role-manager': [
+    'perm-dashboard-owner',
+    'perm-floor-manage',
+    'perm-orders-take',
+    'perm-kitchen-display',
+    'perm-pos-billing',
+    'perm-menu-manage',
+    'perm-inventory-manage',
+    'perm-finance-manage',
+  ],
+  'role-waiter': ['perm-floor-manage', 'perm-orders-take'],
+  'role-kitchen': ['perm-kitchen-display', 'perm-inventory-manage'],
+  'role-cashier': ['perm-pos-billing', 'perm-floor-manage', 'perm-orders-take', 'perm-finance-manage'],
+};
+
+const EMPLOYEE_SEED_ROWS: [string, string, string, string, string, number, string][] = [
+  ['emp-owner', 'usr-owner', 'Ayesha Tariq', 'Founder & Managing Owner', '+92 300 4100101', toPaisa(0), 'Executive'],
+  ['emp-admin', 'usr-admin', 'Hamza Siddiqui', 'Systems Administrator', '+92 300 4100102', toPaisa(145000), 'Morning / Evening'],
+  ['emp-manager', 'usr-manager', 'Zainab Malik', 'Floor Operations Manager', '+92 321 4100103', toPaisa(115000), 'Evening Rush (3 PM - 12 AM)'],
+  ['emp-waiter-1', 'usr-waiter-1', 'Bilal Ahmed', 'Senior Captain Waiter', '+92 301 4100104', toPaisa(48000), 'Evening Rush (3 PM - 12 AM)'],
+  ['emp-waiter-2', 'usr-waiter-2', 'Maria Khan', 'VIP Lounge Server', '+92 333 4100105', toPaisa(46000), 'Evening Rush (3 PM - 12 AM)'],
+  ['emp-waiter-3', 'usr-waiter-3', 'Hassan Raza', 'Rooftop Terrace Server', '+92 302 4100106', toPaisa(42000), 'Evening Rush (3 PM - 12 AM)'],
+  ['emp-waiter-4', 'usr-waiter-4', 'Saad Tariq', 'Dining Hall Server', '+92 304 4100107', toPaisa(40000), 'Split Shift'],
+  ['emp-kitchen', 'usr-kitchen', 'Chef Usman Raza', 'Executive Head Chef', '+92 322 4100108', toPaisa(165000), 'Kitchen Full Shift'],
+  ['emp-cashier', 'usr-cashier', 'Sana Farooq', 'Lead POS Cashier', '+92 305 4100109', toPaisa(58000), 'Evening Shift (4 PM - 1 AM)'],
+];
+
+function ensurePermissionsAndEmployeesSeeded(tx: ReturnType<typeof getDb>) {
+  const insertPerm = tx.prepare(
+    `INSERT OR IGNORE INTO permissions (id, code, module, description) VALUES (?, ?, ?, ?)`
+  );
+  for (const p of PERMISSIONS_CATALOG) insertPerm.run(...p);
+
+  const insertRolePerm = tx.prepare(
+    `INSERT OR IGNORE INTO role_permissions (role_id, permission_id) VALUES (?, ?)`
+  );
+  for (const [roleId, permIds] of Object.entries(ROLE_PERMISSION_MAP)) {
+    for (const permId of permIds) {
+      insertRolePerm.run(roleId, permId);
+    }
+  }
+
+  const insertEmp = tx.prepare(
+    `INSERT OR IGNORE INTO employees (id, user_id, branch_id, full_name, designation, phone, monthly_salary_paisa, shift_label)
+     VALUES (?, ?, 'br-gulberg', ?, ?, ?, ?, ?)`
+  );
+  for (const emp of EMPLOYEE_SEED_ROWS) insertEmp.run(...emp);
+}
+
+const MODIFIER_GROUP_SEED: [string, string, number][] = [
+  ['mod-karahi', 'Karahi & Handi Add-ons', 4],
+  ['mod-grill', 'Charcoal Grill Extras', 4],
+  ['mod-biryani', 'Biryani Accompaniments', 3],
+  ['mod-burger', 'Burger & Fryer Sides', 4],
+  ['mod-pizza', 'Pizza Crust Upgrades', 2],
+];
+
+const MODIFIER_OPTION_SEED: [string, string, string, number][] = [
+  ['mo-ghee', 'mod-karahi', 'Desi Ghee Tarka', toPaisa(350)],
+  ['mo-chili', 'mod-karahi', 'Extra Green Chilies', toPaisa(60)],
+  ['mo-raita-k', 'mod-karahi', 'Mint Zeera Raita', toPaisa(180)],
+  ['mo-seekh', 'mod-grill', 'Extra Seekh Skewer', toPaisa(420)],
+  ['mo-tamarind', 'mod-grill', 'Smoked Tamarind Dip', toPaisa(120)],
+  ['mo-cheddar', 'mod-grill', 'Cheddar Melt Finish', toPaisa(240)],
+  ['mo-raita-g', 'mod-grill', 'Mint Zeera Raita', toPaisa(180)],
+  ['mo-egg', 'mod-biryani', 'Boiled Saffron Egg', toPaisa(110)],
+  ['mo-salan', 'mod-biryani', 'Side Mirchi Salan', toPaisa(220)],
+  ['mo-truffle', 'mod-burger', 'Add Truffle Fries', toPaisa(390)],
+  ['mo-jalapeno', 'mod-burger', 'Pickled Jalapenos', toPaisa(90)],
+  ['mo-loaded', 'mod-burger', 'Add Loaded Fries', toPaisa(420)],
+  ['mo-crust', 'mod-pizza', 'Stuffed Cheese Crust', toPaisa(320)],
+  ['mo-burrata', 'mod-pizza', 'Extra Burrata Ball', toPaisa(480)],
+];
+
+const PRODUCT_MODIFIER_SEED: [string, string][] = [
+  ['menu-1', 'mod-karahi'],
+  ['menu-2', 'mod-karahi'],
+  ['menu-3', 'mod-grill'],
+  ['menu-4', 'mod-grill'],
+  ['menu-5', 'mod-biryani'],
+  ['menu-6', 'mod-burger'],
+  ['menu-7', 'mod-burger'],
+  ['menu-8', 'mod-pizza'],
+];
+
+function ensureModifiersSeeded(tx: ReturnType<typeof getDb>) {
+  const existingCount = tx.prepare(`SELECT COUNT(*) AS c FROM modifiers`).get() as { c: number };
+  if (Number(existingCount?.c ?? 0) > 0) return;
+
+  const insertGroup = tx.prepare(
+    `INSERT OR IGNORE INTO modifiers (id, branch_id, name, max_select) VALUES (?, 'br-gulberg', ?, ?)`
+  );
+  for (const g of MODIFIER_GROUP_SEED) insertGroup.run(...g);
+
+  const insertOpt = tx.prepare(
+    `INSERT OR IGNORE INTO modifier_options (id, modifier_id, name, price_paisa) VALUES (?, ?, ?, ?)`
+  );
+  for (const o of MODIFIER_OPTION_SEED) insertOpt.run(...o);
+
+  const insertLink = tx.prepare(
+    `INSERT OR IGNORE INTO product_modifiers (product_id, modifier_id)
+     SELECT p.id, m.id FROM products p JOIN modifiers m ON m.id = ? WHERE p.id = ?`
+  );
+  for (const [productId, modifierId] of PRODUCT_MODIFIER_SEED) {
+    insertLink.run(modifierId, productId);
+  }
+}
+
+const CUSTOMER_SEED_ROWS: [string, string, string, string, string][] = [
+  ['cust-1', 'Usman Sheikh', '+92 300 8421902', 'usman.sheikh@lahorebiz.pk', 'Prefers corner table, medium spice'],
+  ['cust-2', 'Dr. Kamran Qureshi', '+92 321 4490211', 'k.qureshi@medcare.pk', 'Rooftop Terrace regular, VIP guest'],
+  ['cust-3', 'Fawad & Associates', '+92 300 4190822', 'events@fawadlaw.pk', 'Corporate dining account — Private Lounge'],
+  ['cust-4', 'Salman Gillani', '+92 333 4189021', 'salman.g@gmail.com', 'Saffron Biryani & Mixed Grill regular'],
+  ['cust-5', 'Nadia Humayun', '+92 301 9920144', 'nadia.h@designpk.com', 'Allergic to tree nuts'],
+];
+
+function ensureCustomersSeeded(tx: ReturnType<typeof getDb>) {
+  const existing = tx.prepare(`SELECT COUNT(*) AS c FROM customers`).get() as { c: number };
+  if (Number(existing?.c ?? 0) > 0) return;
+
+  const insertCust = tx.prepare(
+    `INSERT OR IGNORE INTO customers (id, branch_id, name, phone, email, notes)
+     VALUES (?, 'br-gulberg', ?, ?, ?, ?)`
+  );
+  for (const c of CUSTOMER_SEED_ROWS) insertCust.run(...c);
+
+  tx.prepare(`UPDATE reservations SET customer_id = 'cust-1' WHERE id = 'res-1' AND customer_id IS NULL`).run();
+  tx.prepare(`UPDATE reservations SET customer_id = 'cust-2' WHERE id = 'res-2' AND customer_id IS NULL`).run();
+}
+
+const EXPENSE_SEED_ROWS: [string, string, string, number, number][] = [
+  ['exp-1', 'Utilities & Gas', 'SNGPL Commercial Gas & LESCO Billing', 48500, 0],
+  ['exp-2', 'Kitchen Fuel', 'Babul Charcoal & Hardwood Delivery (800 kg)', 26400, 1],
+  ['exp-3', 'Packaging & Supplies', '80mm Thermal Rolls & Kraft Takeaway Boxes', 14200, 2],
+  ['exp-4', 'Maintenance', 'Exhaust Hood & Tandoor Burner Servicing', 18500, 3],
+  ['exp-5', 'Staff Welfare', 'Late-Shift Rider & Kitchen Transport Allowance', 9800, 4],
+  ['exp-6', 'Rent & Facility', 'Gulberg III Property Monthly Lease (Prorated)', 145000, 5],
+];
+
+function ensureExpensesSeeded(tx: ReturnType<typeof getDb>) {
+  const existing = tx.prepare(`SELECT COUNT(*) AS c FROM expenses`).get() as { c: number };
+  if (Number(existing?.c ?? 0) > 0) return;
+
+  const insertExp = tx.prepare(
+    `INSERT OR IGNORE INTO expenses (id, branch_id, category, title, amount_paisa, expense_date, recorded_by_id)
+     VALUES (?, 'br-gulberg', ?, ?, ?, date('now', ?), 'usr-owner')`
+  );
+  for (const [id, category, title, amountRs, daysAgo] of EXPENSE_SEED_ROWS) {
+    insertExp.run(id, category, title, toPaisa(amountRs), `-${daysAgo} days`);
+  }
+}
+
 export function seedDatabase(options: { reset?: boolean } = {}): DbStatusCounts {
   runMigrations();
   const db = getDb();
@@ -46,6 +215,12 @@ export function seedDatabase(options: { reset?: boolean } = {}): DbStatusCounts 
   if (!options.reset) {
     const existing = db.prepare('SELECT COUNT(*) as c FROM restaurants').get() as { c: number };
     if (existing.c > 0) {
+      withTransaction((tx) => {
+        ensurePermissionsAndEmployeesSeeded(tx);
+        ensureModifiersSeeded(tx);
+        ensureCustomersSeeded(tx);
+        ensureExpensesSeeded(tx);
+      });
       return getDatabaseStatus();
     }
   }
@@ -53,6 +228,7 @@ export function seedDatabase(options: { reset?: boolean } = {}): DbStatusCounts 
   withTransaction((tx) => {
     if (options.reset) {
       const clearOrder = [
+        'user_sessions',
         'audit_logs',
         'expenses',
         'purchase_items',
@@ -116,7 +292,7 @@ export function seedDatabase(options: { reset?: boolean } = {}): DbStatusCounts 
       '+92 42 3578 4410'
     );
 
-    // 2. Roles & Users
+    // 2. Roles, Permissions & Users
     const roles = [
       ['role-owner', 'OWNER', 'Owner', 'Full financial and operational access'],
       ['role-admin', 'ADMIN', 'Administrator', 'System configuration and user management'],
@@ -130,7 +306,7 @@ export function seedDatabase(options: { reset?: boolean } = {}): DbStatusCounts 
     );
     for (const r of roles) insertRole.run(...r);
 
-    // Placeholder hash for Phase 2 seed (Phase 3 implements live auth/scrypt password verification)
+    // Seeded accounts remain locked ('PHASE3_PENDING_HASH') until claimed on first run or provisioned by an Owner/Admin
     const demoUsers = [
       ['usr-owner', 'br-gulberg', 'role-owner', 'Ayesha Tariq', 'ayesha@emberplate.pk'],
       ['usr-admin', 'br-gulberg', 'role-admin', 'Hamza Siddiqui', 'hamza.admin@emberplate.pk'],
@@ -146,6 +322,8 @@ export function seedDatabase(options: { reset?: boolean } = {}): DbStatusCounts 
       `INSERT INTO users (id, branch_id, role_id, name, email, password_hash) VALUES (?, ?, ?, ?, ?, 'PHASE3_PENDING_HASH')`
     );
     for (const u of demoUsers) insertUser.run(...u);
+
+    ensurePermissionsAndEmployeesSeeded(tx);
 
     // 3. Dining Areas & Tables
     const areas = [
@@ -188,6 +366,8 @@ export function seedDatabase(options: { reset?: boolean } = {}): DbStatusCounts 
       `INSERT INTO reservations (id, branch_id, table_id, guest_name, guest_phone, party_size, reserved_time)
        VALUES (?, ?, ?, ?, ?, ?, ?)`
     ).run('res-2', 'br-gulberg', 'tbl-09', 'Dr. Kamran Qureshi', '+92 321 4490211', 4, '9:00 PM');
+
+    ensureCustomersSeeded(tx);
 
     // 4. Categories, Products, Variants & Modifiers
     const categories = [
@@ -244,6 +424,8 @@ export function seedDatabase(options: { reset?: boolean } = {}): DbStatusCounts 
       `INSERT INTO product_variants (id, product_id, name, price_delta_paisa, sort_order) VALUES (?, ?, ?, ?, ?)`
     );
     for (const v of variants) insertVar.run(...v);
+
+    ensureModifiersSeeded(tx);
 
     // 5. Orders, Invoices, Order Items, Kitchen Tickets, Payments & Cash Session
     const orders = [
@@ -367,6 +549,8 @@ export function seedDatabase(options: { reset?: boolean } = {}): DbStatusCounts 
        VALUES (?, 'br-gulberg', ?, ?, ?, ?, ?, ?)`
     );
     for (const ing of ingredients) insertIng.run(...ing);
+
+    ensureExpensesSeeded(tx);
 
     tx.prepare(
       `INSERT INTO audit_logs (id, branch_id, actor_id, actor_name, action, entity_type, entity_id, details)

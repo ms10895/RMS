@@ -62,8 +62,55 @@ export interface UserProfile {
   name: string;
   email: string;
   role: UserRole;
+  roleName?: string;
   avatarUrl?: string;
+  branchId?: string;
   branchName: string;
+  permissions?: string[];
+}
+
+export interface StaffAccountRecord {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  roleName: string;
+  branchName: string;
+  isActive: boolean;
+  passwordSet: boolean;
+  createdAt: string;
+  employeeId?: string;
+  designation: string;
+  phone: string;
+  shiftLabel: string;
+  monthlySalaryRs: number;
+}
+
+export interface RoleWithPermissions {
+  id: string;
+  code: UserRole;
+  name: string;
+  description: string | null;
+  permissions: string[];
+}
+
+export interface PermissionItem {
+  id: string;
+  code: string;
+  module: string;
+  description: string | null;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  branch_id: string | null;
+  actor_id: string | null;
+  actor_name: string;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  details: string | null;
+  created_at: string;
 }
 
 export interface ProductVariant {
@@ -78,8 +125,24 @@ export interface ModifierOption {
   priceRs: number;
 }
 
+export interface MenuCategoryRecord {
+  id: string;
+  name: string;
+  sortOrder: number;
+  isActive: boolean;
+  productCount: number;
+}
+
+export interface ModifierGroupRecord {
+  id: string;
+  name: string;
+  maxSelect: number;
+  options: ModifierOption[];
+}
+
 export interface MenuItem {
   id: string;
+  categoryId?: string;
   name: string;
   category: string;
   station: KitchenStation;
@@ -90,6 +153,18 @@ export interface MenuItem {
   prepMinutes: number;
   variants?: ProductVariant[];
   modifiers?: ModifierOption[];
+  modifierGroupIds?: string[];
+}
+
+export interface RestaurantConfig {
+  name: string;
+  currency: string;
+  locale: string;
+  taxPercent: number;
+  serviceChargePercent: number;
+  ntn?: string;
+  phone?: string;
+  address?: string;
 }
 
 export interface OrderItem {
@@ -99,8 +174,9 @@ export interface OrderItem {
   station: KitchenStation;
   quantity: number;
   unitPriceRs: number;
+  variantId?: string;
   variantName?: string;
-  modifiers: { name: string; priceRs: number }[];
+  modifiers: { id?: string; name: string; priceRs: number }[];
   notes?: string;
   status: KitchenTicketStatus;
   ticketNumber?: string;
@@ -126,10 +202,42 @@ export interface Order {
   invoiceNumber?: string;
 }
 
+export interface DiningAreaRecord {
+  id: string;
+  name: string;
+  sortOrder: number;
+}
+
+export interface ReservationRecord {
+  id: string;
+  tableId: string;
+  tableNumber: string;
+  area: string;
+  customerId?: string;
+  guestName: string;
+  guestPhone: string;
+  partySize: number;
+  reservedTime: string;
+  status: 'CONFIRMED' | 'SEATED' | 'CANCELLED' | 'NO_SHOW';
+  createdAt: string;
+}
+
+export interface CustomerRecord {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  notes: string;
+  reservationCount: number;
+  orderCount: number;
+  createdAt: string;
+}
+
 export interface RestaurantTable {
   id: string;
   number: string;
   area: DiningArea;
+  areaId?: string;
   capacity: number;
   guestCount: number;
   status: TableStatus;
@@ -137,6 +245,7 @@ export interface RestaurantTable {
   activeOrderId?: string;
   seatedAt?: string;
   reservation?: {
+    id?: string;
     guestName: string;
     time: string;
     partySize: number;
@@ -187,11 +296,13 @@ export interface PaymentRecord {
   amountRs: number;
   method: PaymentMethod;
   reference?: string;
+  isRefund?: boolean;
   cashierName: string;
   timestamp: string;
 }
 
 export interface CashSessionSummary {
+  id?: string;
   sessionId: string;
   cashierName: string;
   openedAt: string;
@@ -200,4 +311,5 @@ export interface CashSessionSummary {
   cashPaidOutRs: number;
   cardSalesRs: number;
   bankTransferRs: number;
+  status?: 'OPEN' | 'CLOSED';
 }

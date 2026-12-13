@@ -12,7 +12,7 @@ import {
   Users,
   UtensilsCrossed,
 } from 'lucide-react';
-import { DEMO_WAITERS, MENU_CATEGORIES } from '../../data/demoData';
+import { MENU_CATEGORIES } from '../../data/demoData';
 import { calculateBillBreakdown, formatPKR } from '../../lib/currency';
 import { cn } from '../../lib/utils';
 import { useRmsStore } from '../../store/useRmsStore';
@@ -26,15 +26,20 @@ interface DraftCartItem {
   station: MenuItem['station'];
   quantity: number;
   unitPriceRs: number;
+  variantId?: string;
   variantName?: string;
-  modifiers: { name: string; priceRs: number }[];
+  modifiers: { id?: string; name: string; priceRs: number }[];
   notes?: string;
 }
 
 export const WaiterDashboard: React.FC = () => {
   const {
+    authUser,
+    restaurantConfig,
     tables,
+    waiters,
     orders,
+    categories,
     menuItems,
     waiterActiveTableId,
     setWaiterActiveTable,
@@ -45,8 +50,12 @@ export const WaiterDashboard: React.FC = () => {
 
   const [orderType, setOrderType] = useState<OrderType>('DINE_IN');
   const [guestCount, setGuestCount] = useState(3);
-  const [waiterName, setWaiterName] = useState(DEMO_WAITERS[0]);
+  const [waiterName, setWaiterName] = useState(
+    authUser?.role === 'WAITER' ? authUser.name : (waiters[0] ?? 'Bilal Ahmed')
+  );
   const [customerName, setCustomerName] = useState('');
+  const [priority, setPriority] = useState<'NORMAL' | 'HIGH' | 'RUSH'>('NORMAL');
+  const [submitting, setSubmitting] = useState(false);
   const [category, setCategory] = useState('All Items');
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState<DraftCartItem[]>([]);
@@ -64,6 +73,13 @@ export const WaiterDashboard: React.FC = () => {
       ? orders.find((o) => o.id === activeTable.activeOrderId)
       : undefined;
 
+  const categoryTabs = useMemo(() => {
+    if (categories.length > 0) {
+      return ['All Items', ...categories.filter((c) => c.isActive).map((c) => c.name)];
+    }
+    return MENU_CATEGORIES;
+  }, [categories]);
+
   const filteredMenu = useMemo(() => {
     return menuItems.filter((item) => {
       const catOk = category === 'All Items' || item.category === category;
@@ -77,6 +93,7 @@ export const WaiterDashboard: React.FC = () => {
   }, [menuItems, category, search]);
 
   const openItemConfigurator = (item: MenuItem) => {
+    if (!item.available) return;
     if (!item.variants?.length && !item.modifiers?.length) {
       setCart((prev) => [
         ...prev,
@@ -116,8 +133,9 @@ export const WaiterDashboard: React.FC = () => {
         station: configuringItem.station,
         quantity: itemQuantity,
         unitPriceRs,
+        variantId: variant?.id,
         variantName: variant?.name,
-        modifiers: modifiers.map((m) => ({ name: m.name, priceRs: m.priceRs })),
+        modifiers: modifiers.map((m) => ({ id: m.id, name: m.name, priceRs: m.priceRs })),
         notes: itemNotes.trim() || undefined,
       },
     ]);
@@ -132,31 +150,41 @@ export const WaiterDashboard: React.FC = () => {
     );
   };
 
+  const taxPct = restaurantConfig.taxPercent;
+  const servicePct = orderType === 'DINE_IN' ? restaurantConfig.serviceChargePercent : 0;
+
   const draftBreakdown = useMemo(
-    () => calculateBillBreakdown(cart, 0, 16, orderType === 'DINE_IN' ? 5 : 0),
-    [cart, orderType]
+    () => calculateBillBreakdown(cart, 0, taxPct, servicePct),
+    [cart, taxPct, servicePct]
   );
 
-  const handleSubmitToKitchen = () => {
-    if (cart.length === 0) return;
-    submitWaiterOrder({
+  const handleSubmitToKitchen = async () => {
+    if (cart.length === 0 || submitting) return;
+    setSubmitting(true);
+    const ok = await submitWaiterOrder({
       tableId: orderType === 'DINE_IN' ? activeTable?.id : undefined,
       orderType,
       guestCount,
       waiterName,
       customerName: customerName.trim() || undefined,
+      priority,
       items: cart.map((c): Omit<OrderItem, 'id' | 'status' | 'ticketNumber'> => ({
         menuItemId: c.menuItemId,
         name: c.name,
         station: c.station,
         quantity: c.quantity,
         unitPriceRs: c.unitPriceRs,
+        variantId: c.variantId,
         variantName: c.variantName,
         modifiers: c.modifiers,
         notes: c.notes,
       })),
     });
-    setCart([]);
+    setSubmitting(false);
+    if (ok) {
+      setCart([]);
+      setPriority('NORMAL');
+    }
   };
 
   return (
@@ -223,7 +251,7 @@ export const WaiterDashboard: React.FC = () => {
                 aria-label="Assigned Waiter"
                 className="h-9 px-3 rounded-xl text-xs font-medium bg-neutral-100 dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800 text-[#0A0A0A] dark:text-white"
               >
-                {DEMO_WAITERS.map((w) => (
+                {waiters.map((w) => (
                   <option key={w} value={w}>
                     Waiter: {w}
                   </option>
@@ -298,7 +326,7 @@ export const WaiterDashboard: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            {MENU_CATEGORIES.map((cat) => (
+            {categoryTabs.map((cat) => (
               <button
                 key={cat}
                 onClick={() => setCategory(cat)}
@@ -338,8 +366,14 @@ export const WaiterDashboard: React.FC = () => {
             {filteredMenu.map((item) => (
               <button
                 key={item.id}
+                disabled={!item.available}
                 onClick={() => openItemConfigurator(item)}
-                className="group text-left rounded-2xl bg-white dark:bg-[#111111] border border-neutral-200 dark:border-neutral-800 hover:border-[#FF6B00] transition-all duration-150 overflow-hidden flex flex-col cursor-pointer"
+                className={cn(
+                  'group text-left rounded-2xl bg-white dark:bg-[#111111] border border-neutral-200 dark:border-neutral-800 transition-all duration-150 overflow-hidden flex flex-col',
+                  item.available
+                    ? 'hover:border-[#FF6B00] cursor-pointer'
+                    : 'opacity-55 cursor-not-allowed'
+                )}
               >
                 {item.imageUrl ? (
                   <div className="relative h-36 w-full overflow-hidden bg-neutral-900">
@@ -388,10 +422,14 @@ export const WaiterDashboard: React.FC = () => {
                       {item.category}
                       {item.variants?.length ? ` · ${item.variants.length} sizes` : ''}
                     </span>
-                    <span className="font-semibold text-[#FF6B00] inline-flex items-center gap-1">
-                      <Plus className="w-3.5 h-3.5" />
-                      Add
-                    </span>
+                    {item.available ? (
+                      <span className="font-semibold text-[#FF6B00] inline-flex items-center gap-1">
+                        <Plus className="w-3.5 h-3.5" />
+                        Add
+                      </span>
+                    ) : (
+                      <span className="font-semibold text-red-500">Out of Stock</span>
+                    )}
                   </div>
                 </div>
               </button>
@@ -423,21 +461,34 @@ export const WaiterDashboard: React.FC = () => {
               Already Sent to Kitchen ({existingOrder.items.length})
             </p>
             <div className="rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C] p-3 space-y-2 max-h-40 overflow-y-auto">
-              {existingOrder.items.map((oi) => (
-                <div key={oi.id} className="flex items-center justify-between gap-2 text-xs">
-                  <div className="min-w-0">
-                    <span className="font-semibold text-[#0A0A0A] dark:text-white">
-                      {oi.quantity}x {oi.name}
-                    </span>
-                    <span className="block text-[11px] text-neutral-500">
-                      {oi.ticketNumber} · {oi.status}
+              {existingOrder.items.map((oi) => {
+                const modCost = oi.modifiers.reduce((s, m) => s + m.priceRs, 0);
+                const lineTotal = (oi.unitPriceRs + modCost) * oi.quantity;
+                return (
+                  <div key={oi.id} className="flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-[#0A0A0A] dark:text-white">
+                        {oi.quantity}x {oi.name}
+                      </span>
+                      <span className="block text-[11px] text-neutral-500">
+                        {oi.ticketNumber} ·{' '}
+                        <span
+                          className={cn(
+                            oi.status === 'READY'
+                              ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                              : undefined
+                          )}
+                        >
+                          {oi.status}
+                        </span>
+                      </span>
+                    </div>
+                    <span className="font-mono-tabular font-medium shrink-0">
+                      {formatPKR(lineTotal)}
                     </span>
                   </div>
-                  <span className="font-mono-tabular font-medium shrink-0">
-                    {formatPKR(oi.unitPriceRs * oi.quantity)}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -532,14 +583,40 @@ export const WaiterDashboard: React.FC = () => {
           )}
         </div>
 
-        {/* Totals */}
-        <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800 space-y-1.5 text-xs">
+        {/* Totals & Priority */}
+        <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800 space-y-2.5 text-xs">
+          {cart.length > 0 && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-neutral-500 dark:text-neutral-400">Kitchen Priority</span>
+              <div className="flex items-center gap-1 p-0.5 rounded-lg bg-neutral-100 dark:bg-[#1C1C1C]">
+                {(['NORMAL', 'HIGH', 'RUSH'] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPriority(p)}
+                    className={cn(
+                      'px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer transition-colors',
+                      priority === p
+                        ? p === 'RUSH'
+                          ? 'bg-red-600 text-white'
+                          : 'bg-[#FF6B00] text-white'
+                        : 'text-neutral-500 dark:text-neutral-400 hover:text-[#0A0A0A] dark:hover:text-white'
+                    )}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="flex justify-between text-neutral-500 dark:text-neutral-400">
             <span>New Items Subtotal</span>
             <span className="font-mono-tabular">{formatPKR(draftBreakdown.subtotalRs)}</span>
           </div>
           <div className="flex justify-between text-neutral-500 dark:text-neutral-400">
-            <span>GST (16%) + Service ({orderType === 'DINE_IN' ? '5%' : '0%'})</span>
+            <span>
+              GST ({taxPct}%) + Service ({servicePct}%)
+            </span>
             <span className="font-mono-tabular">
               {formatPKR(draftBreakdown.taxRs + draftBreakdown.serviceChargeRs)}
             </span>
@@ -557,12 +634,16 @@ export const WaiterDashboard: React.FC = () => {
             variant="primary"
             size="lg"
             className="w-full"
-            disabled={cart.length === 0}
-            onClick={handleSubmitToKitchen}
+            disabled={cart.length === 0 || submitting}
+            onClick={() => void handleSubmitToKitchen()}
           >
             <Send className="w-4 h-4" />
             <span>
-              {existingOrder ? 'Send New Items to Kitchen' : 'Submit Order to Kitchen'}
+              {submitting
+                ? 'Dispatching to Kitchen...'
+                : existingOrder
+                  ? 'Send New Items to Kitchen'
+                  : 'Submit Order to Kitchen'}
             </span>
           </Button>
 

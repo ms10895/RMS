@@ -3,6 +3,7 @@ import {
   Bell,
   Check,
   ChevronDown,
+  LogOut,
   Menu,
   Monitor,
   Moon,
@@ -10,7 +11,7 @@ import {
   Sun,
   UserCog,
 } from 'lucide-react';
-import { DEMO_USERS, ROLE_LABELS } from '../../lib/permissions';
+import { ROLE_LABELS } from '../../lib/permissions';
 import { cn } from '../../lib/utils';
 import { useRmsStore } from '../../store/useRmsStore';
 import type { ModuleRoute, ThemeMode, UserRole } from '../../types/rms';
@@ -42,6 +43,8 @@ export const Header: React.FC = () => {
     setActiveRoute,
     activeRole,
     setActiveRole,
+    authUser,
+    logout,
     globalSearch,
     setGlobalSearch,
     notifications,
@@ -59,7 +62,14 @@ export const Header: React.FC = () => {
   const [searchFocused, setSearchFocused] = useState(false);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
-  const currentUser = DEMO_USERS[activeRole];
+  const canPreviewRoles = authUser?.role === 'OWNER' || authUser?.role === 'ADMIN';
+  const currentUser = authUser ?? {
+    id: 'guest',
+    name: 'Staff User',
+    email: 'staff@emberplate.pk',
+    role: activeRole,
+    branchName: 'Gulberg III Flagship, Lahore',
+  };
   const breadcrumb = ROUTE_TITLES[activeRoute];
 
   const searchResults = useMemo(() => {
@@ -331,29 +341,44 @@ export const Header: React.FC = () => {
                 </div>
               </div>
 
-              <div className="pt-2">
-                <p className="px-3 pb-1 text-[11px] font-semibold text-neutral-400 flex items-center gap-1.5">
-                  <UserCog className="w-3.5 h-3.5" />
-                  <span>Preview Role Access</span>
-                </p>
-                {(Object.keys(ROLE_LABELS) as UserRole[]).map((role) => (
-                  <button
-                    key={role}
-                    onClick={() => {
-                      setActiveRole(role);
-                      setProfileOpen(false);
-                    }}
-                    className={cn(
-                      'w-full px-3 py-2 rounded-xl text-xs flex items-center justify-between cursor-pointer transition-colors',
-                      activeRole === role
-                        ? 'bg-[#FFF0E5] text-[#C84E00] dark:bg-[#FF6B00]/15 dark:text-[#FF8C32] font-semibold'
-                        : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-[#1C1C1C]'
-                    )}
-                  >
-                    <span>{ROLE_LABELS[role]}</span>
-                    {activeRole === role && <Check className="w-3.5 h-3.5" />}
-                  </button>
-                ))}
+              {canPreviewRoles && (
+                <div className="pt-2 border-b border-neutral-100 dark:border-neutral-800 pb-1.5">
+                  <p className="px-3 pb-1 text-[11px] font-semibold text-neutral-400 flex items-center gap-1.5">
+                    <UserCog className="w-3.5 h-3.5" />
+                    <span>Preview Role Workspace</span>
+                  </p>
+                  {(Object.keys(ROLE_LABELS) as UserRole[]).map((role) => (
+                    <button
+                      key={role}
+                      onClick={() => {
+                        setActiveRole(role);
+                        setProfileOpen(false);
+                      }}
+                      className={cn(
+                        'w-full px-3 py-2 rounded-xl text-xs flex items-center justify-between cursor-pointer transition-colors',
+                        activeRole === role
+                          ? 'bg-[#FFF0E5] text-[#C84E00] dark:bg-[#FF6B00]/15 dark:text-[#FF8C32] font-semibold'
+                          : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-[#1C1C1C]'
+                      )}
+                    >
+                      <span>{ROLE_LABELS[role]}</span>
+                      {activeRole === role && <Check className="w-3.5 h-3.5" />}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="pt-1.5">
+                <button
+                  onClick={() => {
+                    setProfileOpen(false);
+                    void logout();
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 flex items-center gap-2 cursor-pointer transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out</span>
+                </button>
               </div>
             </div>
           )}

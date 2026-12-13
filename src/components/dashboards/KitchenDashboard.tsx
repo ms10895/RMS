@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -9,6 +9,7 @@ import {
   Maximize2,
   Minimize2,
   Play,
+  RefreshCw,
   Utensils,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
@@ -47,11 +48,31 @@ const TICKET_STATUS_META: Record<
 };
 
 export const KitchenDashboard: React.FC = () => {
-  const { kitchenTickets, advanceKitchenTicket, toggleKitchenItemReady } = useRmsStore();
+  const {
+    kitchenTickets,
+    advanceKitchenTicket,
+    toggleKitchenItemReady,
+    updateKitchenTicketPriority,
+    fetchBootstrap,
+  } = useRmsStore();
 
   const [stationFilter, setStationFilter] = useState<'ALL' | KitchenStation>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | KitchenTicketStatus>('ALL');
   const [fullscreenKds, setFullscreenKds] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void fetchBootstrap();
+    }, 12000);
+    return () => window.clearInterval(timer);
+  }, [fetchBootstrap]);
+
+  const handleRefreshQueue = async () => {
+    setRefreshing(true);
+    await fetchBootstrap();
+    setRefreshing(false);
+  };
 
   const filteredTickets = useMemo(() => {
     return kitchenTickets.filter((kt) => {
@@ -120,22 +141,33 @@ export const KitchenDashboard: React.FC = () => {
           )}
         </div>
 
-        <Button
-          variant="outline"
-          onClick={() => setFullscreenKds((f) => !f)}
-        >
-          {fullscreenKds ? (
-            <>
-              <Minimize2 className="w-4 h-4" />
-              <span>Exit Fullscreen</span>
-            </>
-          ) : (
-            <>
-              <Maximize2 className="w-4 h-4" />
-              <span>Fullscreen KDS</span>
-            </>
-          )}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => void handleRefreshQueue()}
+            disabled={refreshing}
+          >
+            <RefreshCw className={cn('w-4 h-4', refreshing && 'animate-spin')} />
+            <span>{refreshing ? 'Syncing...' : 'Sync Queue'}</span>
+          </Button>
+
+          <Button
+            variant="outline"
+            onClick={() => setFullscreenKds((f) => !f)}
+          >
+            {fullscreenKds ? (
+              <>
+                <Minimize2 className="w-4 h-4" />
+                <span>Exit Fullscreen</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-4 h-4" />
+                <span>Fullscreen KDS</span>
+              </>
+            )}
+          </Button>
+        </div>
       </div>
 
       {/* Station & Status Filters */}
@@ -341,10 +373,38 @@ export const KitchenDashboard: React.FC = () => {
 
                 {/* Ticket Footer Action Bar */}
                 <div className="px-4 py-3 bg-[#F8F8F8] dark:bg-[#161616] border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2">
-                  <span className="text-xs font-mono-tabular text-neutral-500 dark:text-neutral-400 flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5" />
-                    {ticket.elapsedMinutes}m elapsed
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-mono-tabular text-neutral-500 dark:text-neutral-400 flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5" />
+                      {ticket.elapsedMinutes}m elapsed
+                    </span>
+                    {ticket.status !== 'SERVED' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void updateKitchenTicketPriority(
+                            ticket.id,
+                            ticket.priority === 'NORMAL'
+                              ? 'HIGH'
+                              : ticket.priority === 'HIGH'
+                                ? 'RUSH'
+                                : 'NORMAL'
+                          )
+                        }
+                        title="Cycle ticket priority"
+                        className={cn(
+                          'px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer border transition-colors',
+                          ticket.priority === 'RUSH'
+                            ? 'border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-400'
+                            : ticket.priority === 'HIGH'
+                              ? 'border-[#FF6B00]/40 bg-[#FF6B00]/10 text-[#FF6B00]'
+                              : 'border-neutral-300 dark:border-neutral-700 text-neutral-500 hover:border-[#FF6B00]'
+                        )}
+                      >
+                        {ticket.priority}
+                      </button>
+                    )}
+                  </div>
 
                   <div className="flex items-center gap-2">
                     {ticket.status === 'NEW' && (

@@ -14,11 +14,10 @@ import {
   Users,
   UtensilsCrossed,
 } from 'lucide-react';
-import { DEMO_LOW_STOCK, DEMO_MENU_ITEMS, RESTAURANT_INFO } from '../data/demoData';
+import { DEMO_LOW_STOCK, RESTAURANT_INFO } from '../data/demoData';
 import { formatPKR } from '../lib/currency';
-import { ROLE_LABELS } from '../lib/permissions';
 import { useRmsStore } from '../store/useRmsStore';
-import type { ModuleRoute, UserRole } from '../types/rms';
+import type { ModuleRoute } from '../types/rms';
 import { Button, Card, StatusTag } from './ui/Primitives';
 
 interface LocalDbStatus {
@@ -113,14 +112,14 @@ const MODULE_INFO: Record<
 export const SharedModuleView: React.FC<{
   route: Exclude<ModuleRoute, 'owner' | 'floor' | 'waiter' | 'kitchen' | 'pos'>;
 }> = ({ route }) => {
-  const { setActiveRoute, fetchBootstrap, pushToast } = useRmsStore();
+  const { setActiveRoute, fetchBootstrap, pushToast, apiFetch } = useRmsStore();
   const [seeding, setSeeding] = useState(false);
   const [dbStatus, setDbStatus] = useState<LocalDbStatus | null>(null);
   const info = MODULE_INFO[route];
 
   const loadDbStatus = async () => {
     try {
-      const res = await fetch('/api/db/status');
+      const res = await apiFetch('/api/db/status');
       if (res.ok) {
         const data = (await res.json()) as LocalDbStatus;
         setDbStatus(data);
@@ -139,9 +138,8 @@ export const SharedModuleView: React.FC<{
   const handleSeed = async (reset = false) => {
     setSeeding(true);
     try {
-      const res = await fetch('/api/db/seed', {
+      const res = await apiFetch('/api/db/seed', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reset }),
       });
       const data = await res.json();
@@ -182,40 +180,6 @@ export const SharedModuleView: React.FC<{
           Back to Owner Overview
         </Button>
       </Card>
-
-      {route === 'menu' && (
-        <Card className="p-6">
-          <h3 className="text-base font-bold font-display mb-4">
-            Catalog Preview ({DEMO_MENU_ITEMS.length} Dishes)
-          </h3>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-neutral-200 dark:border-neutral-800 text-neutral-500">
-                  <th className="py-2.5 pr-4">Dish Name</th>
-                  <th className="py-2.5 px-4">Category</th>
-                  <th className="py-2.5 px-4">KDS Station</th>
-                  <th className="py-2.5 pl-4 text-right">Base Price</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
-                {DEMO_MENU_ITEMS.map((m) => (
-                  <tr key={m.id}>
-                    <td className="py-3 pr-4 font-semibold text-[#0A0A0A] dark:text-white">
-                      {m.name}
-                    </td>
-                    <td className="py-3 px-4 text-neutral-500">{m.category}</td>
-                    <td className="py-3 px-4 text-neutral-500">{m.station}</td>
-                    <td className="py-3 pl-4 text-right font-mono-tabular font-bold text-[#FF6B00]">
-                      {formatPKR(m.priceRs)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
 
       {route === 'inventory' && (
         <Card className="p-6">
@@ -329,28 +293,6 @@ export const SharedModuleView: React.FC<{
         </div>
       )}
 
-      {route === 'users-roles' && (
-        <Card className="p-6">
-          <h3 className="text-base font-bold font-display mb-3">
-            Configured System Roles
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {(Object.keys(ROLE_LABELS) as UserRole[]).map((role) => (
-              <div
-                key={role}
-                className="p-4 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
-              >
-                <p className="text-sm font-bold text-[#0A0A0A] dark:text-white">
-                  {ROLE_LABELS[role]}
-                </p>
-                <p className="text-xs text-neutral-500 mt-1">
-                  Role Code: <span className="font-mono-tabular">{role}</span>
-                </p>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
     </div>
   );
 };

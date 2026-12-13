@@ -2,17 +2,19 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowRightLeft,
   CalendarClock,
+  CalendarPlus,
   CheckCircle2,
   ChefHat,
   Clock,
   CreditCard,
+  GitMerge,
   Plus,
   Sparkles,
   UserCheck,
   Users,
   Utensils,
+  XCircle,
 } from 'lucide-react';
-import { DEMO_WAITERS } from '../../data/demoData';
 import { calculateBillBreakdown, formatPKR } from '../../lib/currency';
 import { cn } from '../../lib/utils';
 import { useRmsStore } from '../../store/useRmsStore';
@@ -52,20 +54,49 @@ const STATUS_META: Record<
 
 export const FloorDashboard: React.FC = () => {
   const {
+    authUser,
     tables,
+    diningAreas,
+    waiters,
     orders,
     selectedTableId,
     selectTable,
     updateTableStatus,
     assignTableWaiter,
     transferTable,
+    mergeTables,
+    createReservation,
+    updateReservationStatus,
     openWaiterForTable,
     openPosForOrder,
+    apiFetch,
+    fetchBootstrap,
+    pushToast,
   } = useRmsStore();
 
   const [areaFilter, setAreaFilter] = useState<'ALL' | DiningArea>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | TableStatus>('ALL');
   const [transferModalOpen, setTransferModalOpen] = useState(false);
+  const [mergeModalOpen, setMergeModalOpen] = useState(false);
+
+  // Reservation modal state
+  const [resModalOpen, setResModalOpen] = useState(false);
+  const [resTableId, setResTableId] = useState('');
+  const [resGuestName, setResGuestName] = useState('');
+  const [resGuestPhone, setResGuestPhone] = useState('+92 300 ');
+  const [resPartySize, setResPartySize] = useState(4);
+  const [resTime, setResTime] = useState('8:30 PM');
+  const [resBusy, setResBusy] = useState(false);
+
+  // Add Table modal state
+  const [addTableOpen, setAddTableOpen] = useState(false);
+  const [newTableNumber, setNewTableNumber] = useState('');
+  const [newTableAreaId, setNewTableAreaId] = useState('');
+  const [newTableCapacity, setNewTableCapacity] = useState(4);
+  const [addingTable, setAddingTable] = useState(false);
+
+  const canAddTable =
+    authUser?.role === 'OWNER' || authUser?.role === 'ADMIN' || authUser?.role === 'MANAGER';
 
   const filteredTables = useMemo(() => {
     return tables.filter((t) => {
@@ -105,6 +136,74 @@ export const FloorDashboard: React.FC = () => {
   const availableTargets = tables.filter(
     (t) => t.status === 'AVAILABLE' && t.id !== selectedTable?.id
   );
+
+  const mergeTargets = tables.filter(
+    (t) =>
+      t.id !== selectedTable?.id &&
+      (t.status === 'AVAILABLE' || t.status === 'OCCUPIED')
+  );
+
+  const openReservationModal = () => {
+    const defaultTbl =
+      selectedTable?.status === 'AVAILABLE'
+        ? selectedTable.id
+        : availableTargets[0]?.id ?? tables[0]?.id ?? '';
+    setResTableId(defaultTbl);
+    setResGuestName('');
+    setResGuestPhone('+92 300 ');
+    setResPartySize(4);
+    setResTime('8:30 PM');
+    setResModalOpen(true);
+  };
+
+  const handleCreateReservation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resTableId || !resGuestName.trim() || !resGuestPhone.trim()) return;
+    setResBusy(true);
+    const ok = await createReservation({
+      tableId: resTableId,
+      guestName: resGuestName.trim(),
+      guestPhone: resGuestPhone.trim(),
+      partySize: resPartySize,
+      reservedTime: resTime.trim(),
+    });
+    setResBusy(false);
+    if (ok) setResModalOpen(false);
+  };
+
+  const handleCreateTable = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTableNumber.trim() || !(newTableAreaId || diningAreas[0]?.id)) return;
+    setAddingTable(true);
+    try {
+      const res = await apiFetch('/api/floor/tables', {
+        method: 'POST',
+        body: JSON.stringify({
+          tableNumber: newTableNumber.trim().toUpperCase(),
+          diningAreaId: newTableAreaId || diningAreas[0]?.id,
+          capacity: newTableCapacity,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to add table');
+      pushToast({
+        title: 'Table Added',
+        description: `Table ${newTableNumber.trim().toUpperCase()} added to floor plan.`,
+        variant: 'success',
+      });
+      setAddTableOpen(false);
+      setNewTableNumber('');
+      await fetchBootstrap();
+    } catch (error) {
+      pushToast({
+        title: 'Add Table Failed',
+        description: error instanceof Error ? error.message : 'Unable to add table.',
+        variant: 'error',
+      });
+    } finally {
+      setAddingTable(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -167,9 +266,28 @@ export const FloorDashboard: React.FC = () => {
           )}
         </div>
 
-        <p className="text-xs text-neutral-500 dark:text-neutral-400">
-          Showing {filteredTables.length} of {tables.length} tables · Click any table for controls
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="primary" size="sm" onClick={openReservationModal} className="whitespace-nowrap">
+            <CalendarPlus className="w-4 h-4" />
+            <span>Book Table</span>
+          </Button>
+          {canAddTable && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setNewTableAreaId(diningAreas[0]?.id ?? '');
+                setNewTableNumber('');
+                setNewTableCapacity(4);
+                setAddTableOpen(true);
+              }}
+              className="whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Table</span>
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Main Split: Visual Table Floor + Selected Table Inspector */}
@@ -323,7 +441,7 @@ export const FloorDashboard: React.FC = () => {
                   <option value="" disabled>
                     Select a waiter...
                   </option>
-                  {DEMO_WAITERS.map((w) => (
+                  {waiters.map((w) => (
                     <option key={w} value={w}>
                       {w}
                     </option>
@@ -333,18 +451,44 @@ export const FloorDashboard: React.FC = () => {
 
               {/* Reservation Info */}
               {selectedTable.status === 'RESERVED' && selectedTable.reservation && (
-                <div className="p-4 rounded-xl bg-sky-50/70 dark:bg-sky-500/10 border border-sky-200/80 dark:border-sky-500/20 space-y-1.5 text-xs">
+                <div className="p-4 rounded-xl bg-sky-50/70 dark:bg-sky-500/10 border border-sky-200/80 dark:border-sky-500/20 space-y-2.5 text-xs">
                   <div className="flex items-center gap-1.5 font-semibold text-sky-800 dark:text-sky-300">
                     <CalendarClock className="w-4 h-4" />
                     <span>Reservation Details</span>
                   </div>
-                  <p className="text-[#0A0A0A] dark:text-white font-semibold">
-                    {selectedTable.reservation.guestName}
-                  </p>
-                  <p className="text-neutral-600 dark:text-neutral-300">
-                    {selectedTable.reservation.time} · {selectedTable.reservation.partySize} Guests ·{' '}
-                    {selectedTable.reservation.phone}
-                  </p>
+                  <div>
+                    <p className="text-[#0A0A0A] dark:text-white font-semibold">
+                      {selectedTable.reservation.guestName}
+                    </p>
+                    <p className="text-neutral-600 dark:text-neutral-300 mt-0.5">
+                      {selectedTable.reservation.time} · {selectedTable.reservation.partySize} Guests ·{' '}
+                      {selectedTable.reservation.phone}
+                    </p>
+                  </div>
+                  {selectedTable.reservation.id && (
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() =>
+                          void updateReservationStatus(selectedTable.reservation!.id!, 'SEATED')
+                        }
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Seat Party</span>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          void updateReservationStatus(selectedTable.reservation!.id!, 'CANCELLED')
+                        }
+                      >
+                        <XCircle className="w-3.5 h-3.5 text-red-500" />
+                        <span>Cancel</span>
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -426,7 +570,7 @@ export const FloorDashboard: React.FC = () => {
                         updateTableStatus(
                           selectedTable.id,
                           selectedTable.status === 'AVAILABLE' ? 'OCCUPIED' : 'AVAILABLE',
-                          selectedTable.assignedWaiter ?? DEMO_WAITERS[0],
+                          selectedTable.assignedWaiter ?? waiters[0],
                           selectedTable.capacity
                         )
                       }
@@ -439,7 +583,7 @@ export const FloorDashboard: React.FC = () => {
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   <Button
                     variant="outline"
                     size="sm"
@@ -447,7 +591,17 @@ export const FloorDashboard: React.FC = () => {
                     onClick={() => setTransferModalOpen(true)}
                   >
                     <ArrowRightLeft className="w-3.5 h-3.5" />
-                    <span>Transfer Table</span>
+                    <span>Transfer</span>
+                  </Button>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={mergeTargets.length === 0}
+                    onClick={() => setMergeModalOpen(true)}
+                  >
+                    <GitMerge className="w-3.5 h-3.5" />
+                    <span>Merge</span>
                   </Button>
 
                   <Button
@@ -462,7 +616,7 @@ export const FloorDashboard: React.FC = () => {
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>
-                      {selectedTable.status === 'CLEANING' ? 'Finish Cleaning' : 'Request Cleaning'}
+                      {selectedTable.status === 'CLEANING' ? 'Ready' : 'Clean'}
                     </span>
                   </Button>
                 </div>
@@ -506,6 +660,173 @@ export const FloorDashboard: React.FC = () => {
             ))}
           </div>
         )}
+      </ModalDialog>
+
+      {/* Merge Tables Modal */}
+      <ModalDialog
+        open={mergeModalOpen}
+        onClose={() => setMergeModalOpen(false)}
+        title={`Merge Table into ${selectedTable?.number ?? ''}`}
+        subtitle="Combine seating or consolidate another table's active order onto this table"
+      >
+        <div className="grid grid-cols-2 gap-2.5">
+          {mergeTargets.map((target) => (
+            <button
+              key={target.id}
+              onClick={() => {
+                if (selectedTable) {
+                  void mergeTables(selectedTable.id, target.id);
+                  setMergeModalOpen(false);
+                }
+              }}
+              className="p-3.5 rounded-xl border border-neutral-200 dark:border-neutral-800 hover:border-[#FF6B00] text-left transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-bold text-[#0A0A0A] dark:text-white">
+                  {target.number}
+                </p>
+                <StatusTag tone={STATUS_META[target.status].tone} label={target.status} />
+              </div>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
+                {target.area} · {target.capacity} seats
+              </p>
+            </button>
+          ))}
+        </div>
+      </ModalDialog>
+
+      {/* Book Reservation Modal */}
+      <ModalDialog
+        open={resModalOpen}
+        onClose={() => setResModalOpen(false)}
+        title="Book Table Reservation"
+        subtitle="Creates a guest profile and locks the selected table as Reserved"
+      >
+        <form onSubmit={handleCreateReservation} className="space-y-4 text-xs">
+          <div>
+            <label className="block font-semibold mb-1">Select Table</label>
+            <select
+              value={resTableId}
+              onChange={(e) => setResTableId(e.target.value)}
+              className="w-full h-10 px-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
+            >
+              {tables.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.number} — {t.area} ({t.capacity} seats · {t.status})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold mb-1">Guest Name</label>
+              <input
+                required
+                value={resGuestName}
+                onChange={(e) => setResGuestName(e.target.value)}
+                placeholder="Hamid Raza"
+                className="w-full h-10 px-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Phone</label>
+              <input
+                required
+                value={resGuestPhone}
+                onChange={(e) => setResGuestPhone(e.target.value)}
+                placeholder="+92 300 1234567"
+                className="w-full h-10 px-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold mb-1">Party Size</label>
+              <input
+                type="number"
+                min={1}
+                max={30}
+                value={resPartySize}
+                onChange={(e) => setResPartySize(Number(e.target.value))}
+                className="w-full h-10 px-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800 font-mono-tabular"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Reservation Time</label>
+              <input
+                required
+                value={resTime}
+                onChange={(e) => setResTime(e.target.value)}
+                placeholder="9:00 PM"
+                className="w-full h-10 px-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="outline" onClick={() => setResModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={resBusy}>
+              {resBusy ? 'Booking...' : 'Confirm Reservation'}
+            </Button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Add Table Modal */}
+      <ModalDialog
+        open={addTableOpen}
+        onClose={() => setAddTableOpen(false)}
+        title="Add Floor Table"
+        subtitle="Add a new dine-in table to a dining area"
+      >
+        <form onSubmit={handleCreateTable} className="space-y-4 text-xs">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold mb-1">Table Number</label>
+              <input
+                required
+                value={newTableNumber}
+                onChange={(e) => setNewTableNumber(e.target.value)}
+                placeholder="T-14"
+                className="w-full h-10 px-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">Seating Capacity</label>
+              <input
+                type="number"
+                min={1}
+                max={40}
+                value={newTableCapacity}
+                onChange={(e) => setNewTableCapacity(Number(e.target.value))}
+                className="w-full h-10 px-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800 font-mono-tabular"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block font-semibold mb-1">Dining Area</label>
+            <select
+              value={newTableAreaId}
+              onChange={(e) => setNewTableAreaId(e.target.value)}
+              className="w-full h-10 px-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
+            >
+              {diningAreas.map((area) => (
+                <option key={area.id} value={area.id}>
+                  {area.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setAddTableOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={addingTable}>
+              {addingTable ? 'Creating...' : 'Create Table'}
+            </Button>
+          </div>
+        </form>
       </ModalDialog>
     </div>
   );
