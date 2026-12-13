@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
-import { Router } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import express, { Router } from 'express';
 import { z } from 'zod';
 import { getDb, withTransaction } from '../../db/client.ts';
 import { recordAuditLog, requireAuth, requireRoles } from '../auth.ts';
@@ -648,3 +650,81 @@ menuRouter.delete('/modifiers/:id', requireRoles('OWNER', 'ADMIN', 'MANAGER'), (
 
   res.json({ ok: true });
 });
+
+const ALLOWED_IMAGE_MIMES: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
+
+function hasValidImageMagicBytes(buf: Buffer, ext: string): boolean {
+  if (buf.length < 12) return false;
+  if (ext === 'jpg') return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  if (ext === 'png') {
+    return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  }
+  if (ext === 'webp') {
+    return buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
+  }
+  if (ext === 'gif') {
+    const hdr = buf.subarray(0, 4).toString('ascii');
+    return hdr === 'GIF8';
+  }
+  return false;
+}
+
+menuRouter.post(
+  '/upload-image',
+  requireRoles('OWNER', 'ADMIN', 'MANAGER'),
+  express.raw({ type: Object.keys(ALLOWED_IMAGE_MIMES), limit: '5mb' }),
+  (req, res) => {
+    const contentType = String(req.headers['content-type'] ?? '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const ext = ALLOWED_IMAGE_MIMES[contentType];
+    if (!ext) {
+      res.status(400).json({ error: 'Unsupported image format. Please upload JPG, PNG, WebP, or GIF.' });
+      return;
+    }
+
+    const buf = req.body;
+    if (!Buffer.isBuffer(buf) || buf.length === 0) {
+      res.status(400).json({ error: 'Empty image payload.' });
+      return;
+    }
+
+    if (!hasValidImageMagicBytes(buf, ext)) {
+      res.status(400).json({ error: 'Uploaded file does not match a valid image file.' });
+      return;
+    }
+
+    try {
+      const uploadsDir = path.resolve(process.cwd(), 'data', 'uploads', 'dishes');
+      fs.mkdirSync(uploadsDir, { recursive: true });
+      const filename = `dish-${crypto.randomUUID()}.${ext}`;
+      const targetPath = path.join(uploadsDir, filename);
+      fs.writeFileSync(targetPath, buf);
+
+      const publicUrl = `/uploads/dishes/${filename}`;
+      const actor = req.authUser!;
+      recordAuditLog({
+        branchId: actor.branchId,
+        actorId: actor.id,
+        actorName: actor.name,
+        action: 'UPLOAD_DISH_IMAGE',
+        entityType: 'Product',
+        entityId: filename,
+        details: `Uploaded dish image ${publicUrl} (${Math.round(buf.length / 1024)} KB)`,
+      });
+
+      res.status(201).json({ url: publicUrl });
+    } catch (error) {
+      console.error('Upload dish image error:', error);
+      res.status(500).json({ error: 'Unable to save uploaded image.' });
+    }
+  }
+);
+

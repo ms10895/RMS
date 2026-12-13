@@ -12,7 +12,6 @@ import {
   Users,
   UtensilsCrossed,
 } from 'lucide-react';
-import { MENU_CATEGORIES } from '../../data/demoData';
 import { calculateBillBreakdown, formatPKR } from '../../lib/currency';
 import { cn } from '../../lib/utils';
 import { useRmsStore } from '../../store/useRmsStore';
@@ -74,11 +73,13 @@ export const WaiterDashboard: React.FC = () => {
       : undefined;
 
   const categoryTabs = useMemo(() => {
-    if (categories.length > 0) {
-      return ['All Items', ...categories.filter((c) => c.isActive).map((c) => c.name)];
+    const activeNames = categories.filter((c) => c.isActive).map((c) => c.name);
+    if (activeNames.length > 0) {
+      return ['All Items', ...activeNames];
     }
-    return MENU_CATEGORIES;
-  }, [categories]);
+    const fromDishes = Array.from(new Set(menuItems.map((m) => m.category)));
+    return ['All Items', ...fromDishes];
+  }, [categories, menuItems]);
 
   const filteredMenu = useMemo(() => {
     return menuItems.filter((item) => {

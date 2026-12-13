@@ -11,7 +11,7 @@ import {
   Sun,
   UserCog,
 } from 'lucide-react';
-import { ROLE_LABELS } from '../../lib/permissions';
+import { canAccessRoute, ROLE_LABELS } from '../../lib/permissions';
 import { cn } from '../../lib/utils';
 import { useRmsStore } from '../../store/useRmsStore';
 import type { ModuleRoute, ThemeMode, UserRole } from '../../types/rms';
@@ -44,6 +44,7 @@ export const Header: React.FC = () => {
     activeRole,
     setActiveRole,
     authUser,
+    restaurantConfig,
     logout,
     globalSearch,
     setGlobalSearch,
@@ -61,7 +62,14 @@ export const Header: React.FC = () => {
   const [profileOpen, setProfileOpen] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const visibleNotifications = useMemo(
+    () =>
+      notifications.filter(
+        (n) => !n.targetRoute || canAccessRoute(activeRole, n.targetRoute)
+      ),
+    [notifications, activeRole]
+  );
+  const unreadCount = visibleNotifications.filter((n) => !n.read).length;
   const canPreviewRoles = authUser?.role === 'OWNER' || authUser?.role === 'ADMIN';
   const currentUser = authUser ?? {
     id: 'guest',
@@ -75,19 +83,21 @@ export const Header: React.FC = () => {
   const searchResults = useMemo(() => {
     const q = globalSearch.trim().toLowerCase();
     if (!q) return [];
-    const tableHits = tables
-      .filter((t) => t.number.toLowerCase().includes(q) || t.area.toLowerCase().includes(q))
-      .slice(0, 3)
-      .map((t) => ({
-        id: t.id,
-        label: `Table ${t.number}`,
-        meta: `${t.area} · ${t.status}`,
-        action: () => {
-          selectTable(t.id);
-          setActiveRoute('floor');
-          setGlobalSearch('');
-        },
-      }));
+    const tableHits = canAccessRoute(activeRole, 'floor')
+      ? tables
+          .filter((t) => t.number.toLowerCase().includes(q) || t.area.toLowerCase().includes(q))
+          .slice(0, 3)
+          .map((t) => ({
+            id: t.id,
+            label: `Table ${t.number}`,
+            meta: `${t.area} · ${t.status}`,
+            action: () => {
+              selectTable(t.id);
+              setActiveRoute('floor');
+              setGlobalSearch('');
+            },
+          }))
+      : [];
 
     const orderHits = orders
       .filter(
@@ -102,7 +112,13 @@ export const Header: React.FC = () => {
         label: o.orderNumber,
         meta: `${o.tableNumber ?? o.orderType} · ${o.status}`,
         action: () => {
-          openPosForOrder(o.id);
+          if (canAccessRoute(activeRole, 'pos')) {
+            openPosForOrder(o.id);
+          } else if (canAccessRoute(activeRole, 'kitchen')) {
+            setActiveRoute('kitchen');
+          } else {
+            setActiveRoute('waiter');
+          }
           setGlobalSearch('');
         },
       }));
@@ -115,13 +131,23 @@ export const Header: React.FC = () => {
         label: m.name,
         meta: `${m.category} · Rs. ${m.priceRs}`,
         action: () => {
-          setActiveRoute('waiter');
+          setActiveRoute(canAccessRoute(activeRole, 'menu') ? 'menu' : 'waiter');
           setGlobalSearch('');
         },
       }));
 
     return [...tableHits, ...orderHits, ...menuHits];
-  }, [globalSearch, tables, orders, menuItems, selectTable, setActiveRoute, openPosForOrder, setGlobalSearch]);
+  }, [
+    globalSearch,
+    activeRole,
+    tables,
+    orders,
+    menuItems,
+    selectTable,
+    setActiveRoute,
+    openPosForOrder,
+    setGlobalSearch,
+  ]);
 
   const themeOptions: { mode: ThemeMode; label: string; icon: React.ReactNode }[] = [
     { mode: 'light', label: 'Light', icon: <Sun className="w-3.5 h-3.5" /> },
@@ -142,8 +168,8 @@ export const Header: React.FC = () => {
         </button>
 
         <nav aria-label="Breadcrumb" className="min-w-0 flex items-center gap-2 text-sm">
-          <span className="hidden sm:inline text-neutral-400 dark:text-neutral-500 whitespace-nowrap">
-            Ember & Saffron
+          <span className="hidden sm:inline text-neutral-400 dark:text-neutral-500 whitespace-nowrap truncate max-w-[180px]">
+            {restaurantConfig.name}
           </span>
           <span className="hidden sm:inline text-neutral-300 dark:text-neutral-700">/</span>
           <span className="hidden md:inline text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
@@ -246,32 +272,38 @@ export const Header: React.FC = () => {
                 </button>
               </div>
               <div className="max-h-80 overflow-y-auto divide-y divide-neutral-100 dark:divide-neutral-800/80">
-                {notifications.map((n) => (
-                  <button
-                    key={n.id}
-                    onClick={() => {
-                      markNotificationRead(n.id);
-                      if (n.targetRoute) setActiveRoute(n.targetRoute);
-                      setNotifOpen(false);
-                    }}
-                    className={cn(
-                      'w-full px-4 py-3 text-left transition-colors hover:bg-neutral-50 dark:hover:bg-[#1C1C1C] cursor-pointer',
-                      !n.read && 'bg-[#FFF0E5]/40 dark:bg-[#FF6B00]/5'
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[#0A0A0A] dark:text-white">
-                        {n.title}
-                      </span>
-                      <span className="text-[11px] font-mono-tabular text-neutral-400 shrink-0">
-                        {n.timeLabel}
-                      </span>
-                    </div>
-                    <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 line-clamp-2">
-                      {n.description}
-                    </p>
-                  </button>
-                ))}
+                {visibleNotifications.length === 0 ? (
+                  <div className="px-4 py-6 text-center text-xs text-neutral-500">
+                    All caught up — no pending operational alerts.
+                  </div>
+                ) : (
+                  visibleNotifications.map((n) => (
+                    <button
+                      key={n.id}
+                      onClick={() => {
+                        markNotificationRead(n.id);
+                        if (n.targetRoute) setActiveRoute(n.targetRoute);
+                        setNotifOpen(false);
+                      }}
+                      className={cn(
+                        'w-full px-4 py-3 text-left transition-colors hover:bg-neutral-50 dark:hover:bg-[#1C1C1C] cursor-pointer',
+                        !n.read && 'bg-[#FFF0E5]/40 dark:bg-[#FF6B00]/5'
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[#0A0A0A] dark:text-white">
+                          {n.title}
+                        </span>
+                        <span className="text-[11px] font-mono-tabular text-neutral-400 shrink-0">
+                          {n.timeLabel}
+                        </span>
+                      </div>
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 line-clamp-2">
+                        {n.description}
+                      </p>
+                    </button>
+                  ))
+                )}
               </div>
             </div>
           )}

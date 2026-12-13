@@ -12,9 +12,11 @@ import { Sidebar } from './components/layout/Sidebar';
 import { AuditLogsView } from './components/modules/AuditLogsView';
 import { CustomersView } from './components/modules/CustomersView';
 import { ExpensesView } from './components/modules/ExpensesView';
+import { InventoryView } from './components/modules/InventoryView';
 import { MenuManagementView } from './components/modules/MenuManagementView';
 import { ReportsView } from './components/modules/ReportsView';
 import { RestaurantSettingsView } from './components/modules/RestaurantSettingsView';
+import { SuppliersView } from './components/modules/SuppliersView';
 import { UsersRolesView } from './components/modules/UsersRolesView';
 import { SharedModuleView } from './components/SharedModuleView';
 import { ToastContainer } from './components/ui/Primitives';
@@ -40,11 +42,20 @@ export default function App() {
     authReady,
     authUser,
     checkAuthStatus,
+    fetchBootstrap,
   } = useRmsStore();
 
   useEffect(() => {
     void checkAuthStatus();
   }, [checkAuthStatus]);
+
+  useEffect(() => {
+    if (!authUser) return;
+    const timer = window.setInterval(() => {
+      void fetchBootstrap();
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [authUser, fetchBootstrap]);
 
   // Sync light / dark / system theme onto document.documentElement
   useEffect(() => {
@@ -103,6 +114,10 @@ export default function App() {
         return <CashierDashboard />;
       case 'menu':
         return <MenuManagementView />;
+      case 'inventory':
+        return <InventoryView />;
+      case 'suppliers':
+        return <SuppliersView />;
       case 'customers':
         return <CustomersView />;
       case 'expenses':
@@ -131,7 +146,7 @@ export default function App() {
 
         {/* Mobile/Tablet Quick Switcher across permitted Dashboards */}
         {allowedQuickTabs.length > 1 && (
-          <div className="lg:hidden px-4 py-2.5 bg-white dark:bg-[#0A0A0A] border-b border-neutral-200 dark:border-neutral-800 overflow-x-auto flex items-center gap-1.5">
+          <div className="no-print lg:hidden px-4 py-2.5 bg-white dark:bg-[#0A0A0A] border-b border-neutral-200 dark:border-neutral-800 overflow-x-auto flex items-center gap-1.5">
             {allowedQuickTabs.map((tab) => (
               <button
                 key={tab.route}

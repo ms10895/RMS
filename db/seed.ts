@@ -208,6 +208,162 @@ function ensureExpensesSeeded(tx: ReturnType<typeof getDb>) {
   }
 }
 
+function ensureInventoryAndPurchasingSeeded(tx: ReturnType<typeof getDb>) {
+  // Enrich supplier contacts and add staple vendor idempotently
+  const extraSuppliers: [string, string, string, string, string, string][] = [
+    ['sup-1', 'Lahore Prime Meats', 'Tariq Mahmood', '+92 300 4119922', 'orders@lahoremeats.pk', 'Shahdara Cold Storage, Lahore'],
+    ['sup-2', 'Aroma Spices Co.', 'Salman Butt', '+92 321 8872100', 'sales@aromaspices.pk', 'Akbari Mandi, Walled City, Lahore'],
+    ['sup-3', 'DairyCraft PK', 'Hina Farhan', '+92 42 35901122', 'supply@dairycraft.pk', 'Sundar Industrial Estate, Lahore'],
+    ['sup-4', 'Multan Orchards', 'Raza Gillani', '+92 301 7740912', 'dispatch@multanorchards.pk', 'Bosan Road, Multan'],
+    ['sup-5', 'Metro Wholesale Kitchen', 'Imran Qadir', '+92 42 37509000', 'b2b@metrokitchen.pk', 'Thokar Niaz Baig, Lahore'],
+  ];
+
+  const updateSup = tx.prepare(
+    `UPDATE suppliers
+     SET contact_name = COALESCE(contact_name, ?),
+         email = COALESCE(email, ?),
+         address = COALESCE(address, ?)
+     WHERE id = ?`
+  );
+  const insertSup = tx.prepare(
+    `INSERT OR IGNORE INTO suppliers (id, branch_id, name, contact_name, phone, email, address)
+     VALUES (?, 'br-gulberg', ?, ?, ?, ?, ?)`
+  );
+  for (const [id, name, contact, phone, email, address] of extraSuppliers) {
+    insertSup.run(id, name, contact, phone, email, address);
+    updateSup.run(contact, email, address, id);
+  }
+
+  // Add healthy staple ingredients alongside the 4 low-stock watchlist items
+  const stapleIngredients: [string, string, string, string, number, number, number][] = [
+    ['ing-5', 'sup-2', 'Super Kernel Basmati Rice', 'kg', 42.0, 15.0, toPaisa(380)],
+    ['ing-6', 'sup-1', 'Free-Range Chicken Karahi Cut', 'kg', 28.5, 12.0, toPaisa(760)],
+    ['ing-7', 'sup-5', 'Fine Chakki & Naan Flour', 'kg', 55.0, 20.0, toPaisa(195)],
+    ['ing-8', 'sup-3', 'Pure Desi Ghee', 'L', 14.0, 5.0, toPaisa(2400)],
+  ];
+  const insertIng = tx.prepare(
+    `INSERT OR IGNORE INTO ingredients (id, branch_id, supplier_id, name, unit, current_stock, reorder_level, unit_cost_paisa)
+     VALUES (?, 'br-gulberg', ?, ?, ?, ?, ?, ?)`
+  );
+  for (const ing of stapleIngredients) {
+    insertIng.run(...ing);
+  }
+
+  // Seed BOM Recipes only if recipes table is empty
+  const existingRecipes = tx.prepare(`SELECT COUNT(*) AS c FROM recipes`).get() as { c: number };
+  if (Number(existingRecipes?.c ?? 0) === 0) {
+    const recipeDefs: [string, string, string, [string, string, number][]][] = [
+      [
+        'rec-1',
+        'menu-1',
+        '1 kg base karahi yield — sear mutton over high flame with crushed black pepper',
+        [
+          ['ri-1', 'ing-1', 0.85],
+          ['ri-2', 'ing-8', 0.12],
+        ],
+      ],
+      [
+        'rec-2',
+        'menu-2',
+        'Wok-seared bone-in chicken karahi with butter & desi ghee finish',
+        [
+          ['ri-3', 'ing-6', 0.85],
+          ['ri-4', 'ing-8', 0.1],
+        ],
+      ],
+      [
+        'rec-3',
+        'menu-5',
+        'Dum-steamed basmati layered with spiced mutton & saffron infusion',
+        [
+          ['ri-5', 'ing-5', 0.35],
+          ['ri-6', 'ing-1', 0.3],
+          ['ri-7', 'ing-2', 1.5],
+        ],
+      ],
+      [
+        'rec-4',
+        'menu-6',
+        'Double smashed patties topped with 2 aged cheddar slices',
+        [['ri-8', 'ing-3', 0.06]],
+      ],
+      [
+        'rec-5',
+        'menu-9',
+        'Single tandoor naan dough ball brushed with clarified butter',
+        [
+          ['ri-9', 'ing-7', 0.18],
+          ['ri-10', 'ing-8', 0.02],
+        ],
+      ],
+      [
+        'rec-6',
+        'menu-10',
+        'Chilled mango cooler with saffron garnish',
+        [
+          ['ri-11', 'ing-4', 0.25],
+          ['ri-12', 'ing-2', 0.25],
+        ],
+      ],
+    ];
+
+    const insertRec = tx.prepare(
+      `INSERT OR IGNORE INTO recipes (id, product_id, notes) VALUES (?, ?, ?)`
+    );
+    const insertRI = tx.prepare(
+      `INSERT OR IGNORE INTO recipe_items (id, recipe_id, ingredient_id, quantity)
+       SELECT ?, ?, i.id, ? FROM ingredients i WHERE i.id = ?`
+    );
+
+    for (const [recId, productId, notes, items] of recipeDefs) {
+      const prodExists = tx.prepare(`SELECT id FROM products WHERE id = ?`).get(productId) as
+        | { id: string }
+        | undefined;
+      if (!prodExists) continue;
+      insertRec.run(recId, productId, notes);
+      for (const [riId, ingId, qty] of items) {
+        insertRI.run(riId, recId, qty, ingId);
+      }
+    }
+  }
+
+  // Seed Purchase Orders & initial Stock Movements if empty
+  const existingPos = tx.prepare(`SELECT COUNT(*) AS c FROM purchase_orders`).get() as { c: number };
+  if (Number(existingPos?.c ?? 0) === 0) {
+    tx.prepare(
+      `INSERT INTO purchase_orders (id, branch_id, supplier_id, po_number, status, total_paisa, received_at, created_at)
+       VALUES ('po-1', 'br-gulberg', 'sup-1', 'PO-2026-101', 'RECEIVED', ?, datetime('now', '-2 days'), datetime('now', '-3 days'))`
+    ).run(toPaisa(43000) + toPaisa(19000));
+
+    tx.prepare(
+      `INSERT INTO purchase_items (id, purchase_order_id, ingredient_id, quantity, unit_cost_paisa)
+       VALUES ('pi-1', 'po-1', 'ing-1', 20, ?), ('pi-2', 'po-1', 'ing-6', 25, ?)`
+    ).run(toPaisa(2150), toPaisa(760));
+
+    tx.prepare(
+      `INSERT INTO purchase_orders (id, branch_id, supplier_id, po_number, status, total_paisa, created_at)
+       VALUES ('po-2', 'br-gulberg', 'sup-2', 'PO-2026-102', 'ORDERED', ?, datetime('now', '-1 days'))`
+    ).run(toPaisa(95000) + toPaisa(9500));
+
+    tx.prepare(
+      `INSERT INTO purchase_items (id, purchase_order_id, ingredient_id, quantity, unit_cost_paisa)
+       VALUES ('pi-3', 'po-2', 'ing-2', 100, ?), ('pi-4', 'po-2', 'ing-5', 25, ?)`
+    ).run(toPaisa(950), toPaisa(380));
+  }
+
+  const existingMoves = tx.prepare(`SELECT COUNT(*) AS c FROM stock_movements`).get() as { c: number };
+  if (Number(existingMoves?.c ?? 0) === 0) {
+    const insertMove = tx.prepare(
+      `INSERT INTO stock_movements (id, ingredient_id, movement_type, quantity_delta, reference_type, reference_id, performed_by_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', ?))`
+    );
+    insertMove.run('sm-1', 'ing-1', 'PURCHASE_RECEIPT', 20, 'PURCHASE_ORDER', 'PO-2026-101', 'usr-owner', '-2 days');
+    insertMove.run('sm-2', 'ing-6', 'PURCHASE_RECEIPT', 25, 'PURCHASE_ORDER', 'PO-2026-101', 'usr-owner', '-2 days');
+    insertMove.run('sm-3', 'ing-1', 'RECIPE_DEDUCTION', -1.7, 'ORDER', 'ORD-1039', 'usr-kitchen', '-2 hours');
+    insertMove.run('sm-4', 'ing-3', 'WASTAGE', -0.4, 'MANUAL', 'Prep trim & expiry', 'usr-kitchen', '-5 hours');
+  }
+}
+
 export function seedDatabase(options: { reset?: boolean } = {}): DbStatusCounts {
   runMigrations();
   const db = getDb();
@@ -220,6 +376,7 @@ export function seedDatabase(options: { reset?: boolean } = {}): DbStatusCounts 
         ensureModifiersSeeded(tx);
         ensureCustomersSeeded(tx);
         ensureExpensesSeeded(tx);
+        ensureInventoryAndPurchasingSeeded(tx);
       });
       return getDatabaseStatus();
     }
@@ -551,6 +708,7 @@ export function seedDatabase(options: { reset?: boolean } = {}): DbStatusCounts 
     for (const ing of ingredients) insertIng.run(...ing);
 
     ensureExpensesSeeded(tx);
+    ensureInventoryAndPurchasingSeeded(tx);
 
     tx.prepare(
       `INSERT INTO audit_logs (id, branch_id, actor_id, actor_name, action, entity_type, entity_id, details)

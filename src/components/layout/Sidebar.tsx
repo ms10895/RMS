@@ -122,7 +122,7 @@ export const Sidebar: React.FC = () => {
                 EmberPlate
               </span>
               <span className="block text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-                Gulberg III · Lahore
+                {authUser?.branchName ?? 'Gulberg III Flagship, Lahore'}
               </span>
             </div>
           )}

@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { getDb, withTransaction } from '../../db/client.ts';
 import { recordAuditLog, requireAuth, requireRoles } from '../auth.ts';
+import { deductRecipeStockForOrder } from './inventoryRoutes.ts';
 
 export const ordersRouter = Router();
 
@@ -705,6 +706,14 @@ ordersRouter.post(
             );
           }
         }
+
+        deductRecipeStockForOrder(
+          tx,
+          actor.branchId,
+          orderNumber,
+          resolvedItems.map((i) => ({ productId: i.productId, quantity: i.quantity })),
+          actor.id
+        );
 
         recalculateOrderInvoice(tx, orderId);
 

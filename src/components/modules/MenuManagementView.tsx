@@ -10,6 +10,7 @@ import {
   SlidersHorizontal,
   Tag,
   Trash2,
+  Upload,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
@@ -77,6 +78,8 @@ export const MenuManagementView: React.FC = () => {
   const [variantDrafts, setVariantDrafts] = useState<VariantDraft[]>([]);
   const [selectedModifierGroups, setSelectedModifierGroups] = useState<string[]>([]);
   const [savingDish, setSavingDish] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const imageFileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Category modal state
   const [catModalOpen, setCatModalOpen] = useState(false);
@@ -136,6 +139,60 @@ export const MenuManagementView: React.FC = () => {
       available: true,
     },
   });
+
+  const watchedImageUrl = dishForm.watch('imageUrl');
+
+  const handleDishImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
+    if (!allowed.includes(file.type.toLowerCase())) {
+      pushToast({
+        title: 'Unsupported File Type',
+        description: 'Please select a JPG, PNG, WebP, or GIF image.',
+        variant: 'error',
+      });
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      pushToast({
+        title: 'Image Too Large',
+        description: 'Please choose an image smaller than 5 MB.',
+        variant: 'error',
+      });
+      return;
+    }
+
+    setUploadingImage(true);
+    try {
+      const res = await apiFetch('/api/menu/upload-image', {
+        method: 'POST',
+        headers: { 'Content-Type': file.type },
+        body: file,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Unable to upload image.');
+      }
+      dishForm.setValue('imageUrl', data.url, { shouldDirty: true, shouldValidate: true });
+      pushToast({
+        title: 'Image Uploaded',
+        description: `${file.name} uploaded and attached to this dish.`,
+        variant: 'success',
+      });
+    } catch (error) {
+      pushToast({
+        title: 'Upload Failed',
+        description: error instanceof Error ? error.message : 'Unable to upload image.',
+        variant: 'error',
+      });
+    } finally {
+      setUploadingImage(false);
+    }
+  };
 
   const catForm = useForm<CategoryFormValues>({
     resolver: zodResolver(categoryFormSchema),
@@ -862,13 +919,63 @@ export const MenuManagementView: React.FC = () => {
               />
             </div>
 
-            <div className="sm:col-span-2">
-              <label className="block font-semibold mb-1">Image URL (optional)</label>
-              <input
-                {...dishForm.register('imageUrl')}
-                className="w-full h-10 px-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
-                placeholder="/src/assets/images/dish_chicken_karahi_1797142721042.jpg"
-              />
+            <div className="sm:col-span-2 space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="block font-semibold">Dish Image (Upload or URL)</label>
+                {watchedImageUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      dishForm.setValue('imageUrl', '', { shouldDirty: true, shouldValidate: true })
+                    }
+                    className="text-[11px] font-medium text-neutral-500 hover:text-red-500 cursor-pointer"
+                  >
+                    Clear Image
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3">
+                {watchedImageUrl?.trim() ? (
+                  <img
+                    src={watchedImageUrl.trim()}
+                    alt="Dish preview"
+                    referrerPolicy="no-referrer"
+                    className="w-12 h-12 rounded-xl object-cover shrink-0 border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-[#1C1C1C]"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-xl bg-[#FFF0E5] dark:bg-[#FF6B00]/15 text-[#FF6B00] flex items-center justify-center shrink-0">
+                    <UtensilsCrossed className="w-5 h-5" />
+                  </div>
+                )}
+
+                <div className="flex-1 flex flex-col sm:flex-row gap-2">
+                  <input
+                    {...dishForm.register('imageUrl')}
+                    className="flex-1 h-10 px-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1C1C1C] border border-neutral-200 dark:border-neutral-800"
+                    placeholder="/src/assets/images/... or paste image URL"
+                  />
+                  <input
+                    ref={imageFileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={(e) => void handleDishImageUpload(e)}
+                    className="hidden"
+                  />
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={uploadingImage}
+                    onClick={() => imageFileInputRef.current?.click()}
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{uploadingImage ? 'Uploading...' : 'Upload from System'}</span>
+                  </Button>
+                </div>
+              </div>
+              <p className="text-[11px] text-neutral-500">
+                Choose a JPG, PNG, or WebP photo from your device (up to 5 MB) or paste an image path/URL.
+              </p>
             </div>
           </div>
 

@@ -9,7 +9,8 @@ import { getDatabaseStatus, seedDatabase } from './db/seed.ts';
 import { recordAuditLog, requireAuth, requireRoles } from './server/auth.ts';
 import { authRouter } from './server/routes/authRoutes.ts';
 import { financeRouter } from './server/routes/financeRoutes.ts';
-import { floorRouter, loadFloorSnapshot } from './server/routes/floorRoutes.ts';
+import { loadFloorSnapshot, floorRouter } from './server/routes/floorRoutes.ts';
+import { inventoryRouter } from './server/routes/inventoryRoutes.ts';
 import { loadMenuCatalog, menuRouter } from './server/routes/menuRoutes.ts';
 import { loadOrdersAndKitchenSnapshot, ordersRouter } from './server/routes/ordersRoutes.ts';
 import { loadPosSnapshot, posRouter } from './server/routes/posRoutes.ts';
@@ -63,6 +64,21 @@ function buildBootstrapPayload() {
 
   const posSnap = loadPosSnapshot('br-gulberg');
 
+  const lowStockRows = db
+    .prepare(
+      `SELECT id, name, unit, current_stock, reorder_level
+       FROM ingredients
+       WHERE branch_id = 'br-gulberg' AND deleted_at IS NULL AND current_stock <= reorder_level
+       ORDER BY (current_stock / MAX(0.01, reorder_level)) ASC`
+    )
+    .all() as {
+      id: string;
+      name: string;
+      unit: string;
+      current_stock: number;
+      reorder_level: number;
+    }[];
+
   return {
     restaurantConfig,
     tables,
@@ -75,6 +91,12 @@ function buildBootstrapPayload() {
     kitchenTickets,
     payments: posSnap.payments,
     cashSession: posSnap.cashSession,
+    lowStockItems: lowStockRows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      remaining: `${Math.round(row.current_stock * 1000) / 1000} ${row.unit}`,
+      reorderAt: `${Math.round(row.reorder_level * 1000) / 1000} ${row.unit}`,
+    })),
     status: getDatabaseStatus(),
   };
 }
@@ -97,6 +119,7 @@ async function startServer() {
   app.use('/api', ordersRouter);
   app.use('/api', posRouter);
   app.use('/api', financeRouter);
+  app.use('/api', inventoryRouter);
   app.use('/api', usersRouter);
 
   app.get('/api/db/status', requireAuth, requireRoles('OWNER', 'ADMIN'), (_req, res) => {
@@ -147,6 +170,10 @@ async function startServer() {
       res.status(500).json({ error: 'Unable to load restaurant data from local database.' });
     }
   });
+
+  const uploadsDir = path.resolve(process.cwd(), 'data', 'uploads');
+  fs.mkdirSync(uploadsDir, { recursive: true });
+  app.use('/uploads', express.static(uploadsDir));
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {

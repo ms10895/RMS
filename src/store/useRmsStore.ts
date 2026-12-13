@@ -3,7 +3,6 @@ import {
   DEMO_CASH_SESSION,
   DEMO_KITCHEN_TICKETS,
   DEMO_MENU_ITEMS,
-  DEMO_NOTIFICATIONS,
   DEMO_ORDERS,
   DEMO_PAYMENTS,
   DEMO_TABLES,
@@ -192,7 +191,7 @@ export const useRmsStore = create<RmsState>((set, get) => ({
   kitchenTickets: DEMO_KITCHEN_TICKETS,
   payments: DEMO_PAYMENTS,
   cashSession: DEMO_CASH_SESSION,
-  notifications: DEMO_NOTIFICATIONS,
+  notifications: [],
   selectedTableId: 'tbl-01',
   waiterActiveTableId: 'tbl-05',
   posActiveOrderId: 'ord-1040',
@@ -413,25 +412,103 @@ export const useRmsStore = create<RmsState>((set, get) => ({
       if (!res.ok) return;
       const data = await res.json();
       set((s) => {
-        const nextTables =
+        const nextTables: RestaurantTable[] =
           Array.isArray(data.tables) && data.tables.length > 0 ? data.tables : s.tables;
-        const nextOrders = Array.isArray(data.orders) ? data.orders : s.orders;
+        const nextOrders: Order[] = Array.isArray(data.orders) ? data.orders : s.orders;
+        const nextTickets: KitchenTicket[] = Array.isArray(data.kitchenTickets)
+          ? data.kitchenTickets
+          : s.kitchenTickets;
+        const nextReservations: ReservationRecord[] = Array.isArray(data.reservations)
+          ? data.reservations
+          : s.reservations;
+        const lowStockList: { id: string; name: string; remaining: string; reorderAt: string }[] =
+          Array.isArray(data.lowStockItems) ? data.lowStockItems : [];
+
+        const prevReadMap = new Map(s.notifications.map((n) => [n.id, n.read]));
+        const liveNotifs: NotificationItem[] = [];
+
+        for (const kt of nextTickets) {
+          if (kt.status === 'READY') {
+            const id = `notif-ready-${kt.id}`;
+            liveNotifs.push({
+              id,
+              title: `${kt.ticketNumber} Ready for Pickup`,
+              description: `${kt.tableNumber} (${kt.station}) · ${kt.items.length} item line(s) plated by kitchen.`,
+              timeLabel: `${kt.elapsedMinutes}m`,
+              type: 'kitchen',
+              read: prevReadMap.get(id) ?? false,
+              targetRoute: 'kitchen',
+            });
+          } else if (kt.priority === 'RUSH' && kt.status !== 'SERVED') {
+            const id = `notif-rush-${kt.id}`;
+            liveNotifs.push({
+              id,
+              title: `${kt.ticketNumber} Rush Order (${kt.tableNumber})`,
+              description: `${kt.station} ticket marked RUSH · Waiter ${kt.waiterName}.`,
+              timeLabel: `${kt.elapsedMinutes}m`,
+              type: 'kitchen',
+              read: prevReadMap.get(id) ?? false,
+              targetRoute: 'kitchen',
+            });
+          }
+        }
+
+        for (const tbl of nextTables) {
+          if (tbl.status === 'BILLING') {
+            const id = `notif-bill-${tbl.id}`;
+            liveNotifs.push({
+              id,
+              title: `Bill Request at ${tbl.number}`,
+              description: `${tbl.area} · ${tbl.guestCount} guests waiting for settlement.`,
+              timeLabel: tbl.seatedAt ?? 'Active',
+              type: 'payment',
+              read: prevReadMap.get(id) ?? false,
+              targetRoute: 'pos',
+            });
+          }
+        }
+
+        for (const resv of nextReservations.filter((r) => r.status === 'CONFIRMED').slice(0, 3)) {
+          const id = `notif-res-${resv.id}`;
+          liveNotifs.push({
+            id,
+            title: `Reservation: ${resv.guestName}`,
+            description: `${resv.tableNumber} (${resv.partySize} guests) scheduled at ${resv.reservedTime}.`,
+            timeLabel: resv.reservedTime,
+            type: 'floor',
+            read: prevReadMap.get(id) ?? false,
+            targetRoute: 'floor',
+          });
+        }
+
+        for (const ing of lowStockList.slice(0, 4)) {
+          const id = `notif-stock-${ing.id}`;
+          liveNotifs.push({
+            id,
+            title: `Low Stock: ${ing.name}`,
+            description: `Remaining ${ing.remaining} (reorder threshold ${ing.reorderAt}).`,
+            timeLabel: 'Alert',
+            type: 'inventory',
+            read: prevReadMap.get(id) ?? false,
+            targetRoute: 'inventory',
+          });
+        }
+
         return {
           restaurantConfig: data.restaurantConfig ?? s.restaurantConfig,
           tables: nextTables,
           diningAreas: Array.isArray(data.diningAreas) ? data.diningAreas : s.diningAreas,
           waiters:
             Array.isArray(data.waiters) && data.waiters.length > 0 ? data.waiters : s.waiters,
-          reservations: Array.isArray(data.reservations) ? data.reservations : s.reservations,
+          reservations: nextReservations,
           categories: Array.isArray(data.categories) ? data.categories : s.categories,
           menuItems: Array.isArray(data.menuItems) ? data.menuItems : s.menuItems,
           orders: nextOrders,
-          kitchenTickets: Array.isArray(data.kitchenTickets)
-            ? data.kitchenTickets
-            : s.kitchenTickets,
+          kitchenTickets: nextTickets,
           payments: Array.isArray(data.payments) ? data.payments : s.payments,
           cashSession:
             data.cashSession !== undefined ? data.cashSession : s.cashSession,
+          notifications: liveNotifs,
           waiterActiveTableId: nextTables.some((t: RestaurantTable) => t.id === s.waiterActiveTableId)
             ? s.waiterActiveTableId
             : (nextTables[0]?.id ?? s.waiterActiveTableId),
