@@ -1,6 +1,6 @@
 import type { KitchenTicket, MenuItem, Order, RestaurantTable } from '../types/rms';
 
-export type KitchenEtaState = 'COOKING' | 'DELAYED' | 'READY' | 'SERVED';
+export type KitchenEtaState = 'QUEUED' | 'COOKING' | 'DELAYED' | 'READY' | 'SERVED';
 
 export interface TicketTimingSummary {
   ticket: KitchenTicket;
@@ -65,21 +65,12 @@ export function computeTicketTiming(
         )
       : 12;
 
-  const elapsedSec = ticket.createdAtMs
-    ? Math.max(0, Math.floor((nowMs - ticket.createdAtMs) / 1000))
-    : Math.max(
-        0,
-        ticket.elapsedMinutes * 60 + Math.floor(Math.max(0, nowMs - syncedAtMs) / 1000)
-      );
-
-  const remainingSec = targetPrepMinutes * 60 - elapsedSec;
-
   if (ticket.status === 'SERVED') {
     return {
       ticket,
       state: 'SERVED',
       targetPrepMinutes,
-      elapsedSec,
+      elapsedSec: 0,
       remainingSec: 0,
       countdownLabel: 'Served',
     };
@@ -90,11 +81,33 @@ export function computeTicketTiming(
       ticket,
       state: 'READY',
       targetPrepMinutes,
-      elapsedSec,
+      elapsedSec: 0,
       remainingSec: 0,
       countdownLabel: 'Ready to serve',
     };
   }
+
+  // Kitchen countdown starts ONLY once a kitchen member clicks "Start Prep" (status -> PREPARING)
+  if (ticket.status === 'NEW' || ticket.status === 'ACCEPTED') {
+    return {
+      ticket,
+      state: 'QUEUED',
+      targetPrepMinutes,
+      elapsedSec: 0,
+      remainingSec: targetPrepMinutes * 60,
+      countdownLabel: `Waiting prep · ${targetPrepMinutes}m`,
+    };
+  }
+
+  // Status is PREPARING: count elapsed time from prepStartedAtMs (Start Prep click), or fallback to elapsedMinutes
+  const elapsedSec = ticket.prepStartedAtMs
+    ? Math.max(0, Math.floor((nowMs - ticket.prepStartedAtMs) / 1000))
+    : Math.max(
+        0,
+        ticket.elapsedMinutes * 60 + Math.floor(Math.max(0, nowMs - syncedAtMs) / 1000)
+      );
+
+  const remainingSec = targetPrepMinutes * 60 - elapsedSec;
 
   if (remainingSec <= 0) {
     return {
@@ -150,9 +163,28 @@ export function computeTableKitchenTiming(
   }
 
   const readyTickets = unserved.filter((t) => t.state === 'READY');
+  const queuedTickets = unserved.filter((t) => t.state === 'QUEUED');
   const inKitchen = unserved.filter((t) => t.state === 'COOKING' || t.state === 'DELAYED');
 
   if (inKitchen.length === 0) {
+    if (queuedTickets.length > 0) {
+      const longestQueued = queuedTickets.reduce((prev, curr) =>
+        curr.targetPrepMinutes > prev.targetPrepMinutes ? curr : prev
+      );
+      return {
+        state: 'QUEUED',
+        label: `Pending prep · ${longestQueued.targetPrepMinutes}m`,
+        secondaryLabel:
+          readyTickets.length > 0 ? `${readyTickets.length} KOT ready` : undefined,
+        remainingSec: longestQueued.remainingSec,
+        targetPrepMinutes: longestQueued.targetPrepMinutes,
+        activeTicketCount: unserved.length,
+        readyTicketCount: readyTickets.length,
+        hasDelayedTicket: false,
+        ticketTimings,
+      };
+    }
+
     return {
       state: 'READY',
       label: 'Ready to serve',
@@ -170,7 +202,6 @@ export function computeTableKitchenTiming(
   const delayed = inKitchen.filter((t) => t.state === 'DELAYED');
 
   if (cooking.length === 0) {
-    // All active tickets are overdue
     const mostDelayed = delayed.reduce((prev, curr) =>
       curr.remainingSec < prev.remainingSec ? curr : prev
     );
@@ -188,7 +219,6 @@ export function computeTableKitchenTiming(
     };
   }
 
-  // At least one ticket still has time remaining; use longest remaining ETA for table completion
   const longestCooking = cooking.reduce((prev, curr) =>
     curr.remainingSec > prev.remainingSec ? curr : prev
   );

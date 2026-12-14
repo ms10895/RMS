@@ -315,7 +315,7 @@ export function loadOrdersAndKitchenSnapshot(branchId = 'br-gulberg') {
                 CASE o.order_type WHEN 'TAKEAWAY' THEN 'Takeaway' WHEN 'DELIVERY' THEN 'Delivery' ELSE 'Counter' END
               ) AS table_number,
               o.order_type, COALESCE(u.name, 'Staff') AS waiter_name,
-              kt.station, kt.status, kt.priority, kt.created_at, kt.elapsed_minutes
+              kt.station, kt.status, kt.priority, kt.created_at, kt.prep_started_at, kt.elapsed_minutes
        FROM kitchen_tickets kt
        JOIN orders o ON o.id = kt.order_id
        LEFT JOIN restaurant_tables rt ON rt.id = o.table_id
@@ -337,11 +337,15 @@ export function loadOrdersAndKitchenSnapshot(branchId = 'br-gulberg') {
       status: string;
       priority: string;
       created_at: string;
+      prep_started_at: string | null;
       elapsed_minutes: number;
     }[];
 
   const kitchenTickets = ticketRows.map((kt) => {
     const parsedTime = parseSqliteTimestamp(kt.created_at);
+    const parsedPrepStart = kt.prep_started_at
+      ? parseSqliteTimestamp(kt.prep_started_at)
+      : null;
     const items = (itemsByTicket.get(kt.id) ?? []).map((oi) => ({
       id: oi.id,
       name: oi.item_name,
@@ -367,6 +371,7 @@ export function loadOrdersAndKitchenSnapshot(branchId = 'br-gulberg') {
       priority: kt.priority,
       createdAt: parsedTime ? parsedTime.displayTime : kt.created_at,
       createdAtMs: parsedTime ? parsedTime.createdAtMs : undefined,
+      prepStartedAtMs: parsedPrepStart ? parsedPrepStart.createdAtMs : undefined,
       elapsedMinutes: parsedTime ? parsedTime.elapsedMinutes : kt.elapsed_minutes,
       items,
     };
@@ -813,8 +818,15 @@ ordersRouter.patch(
         if (!ticket) throw new Error('NOT_FOUND');
 
         tx.prepare(
-          `UPDATE kitchen_tickets SET status = ?, updated_at = datetime('now') WHERE id = ?`
-        ).run(nextStatus, ticket.id);
+          `UPDATE kitchen_tickets
+           SET status = ?,
+               prep_started_at = CASE
+                 WHEN ? = 'PREPARING' AND prep_started_at IS NULL THEN datetime('now')
+                 ELSE prep_started_at
+               END,
+               updated_at = datetime('now')
+           WHERE id = ?`
+        ).run(nextStatus, nextStatus, ticket.id);
 
         tx.prepare(
           `UPDATE order_items SET status = ? WHERE kitchen_ticket_id = ?`

@@ -1,13 +1,4 @@
 import { create } from 'zustand';
-import {
-  DEMO_CASH_SESSION,
-  DEMO_KITCHEN_TICKETS,
-  DEMO_MENU_ITEMS,
-  DEMO_ORDERS,
-  DEMO_PAYMENTS,
-  DEMO_TABLES,
-  DEMO_WAITERS,
-} from '../data/demoData';
 import { canAccessRoute, ROLE_DEFAULT_ROUTE } from '../lib/permissions';
 import type {
   CashSessionSummary,
@@ -176,27 +167,27 @@ export const useRmsStore = create<RmsState>((set, get) => ({
   toasts: [],
 
   restaurantConfig: {
-    name: 'Ember & Saffron Kitchen',
+    name: 'Samz RMS',
     currency: 'PKR',
     locale: 'en-PK',
     taxPercent: 16,
     serviceChargePercent: 5,
   },
-  tables: DEMO_TABLES,
+  tables: [],
   diningAreas: [],
-  waiters: DEMO_WAITERS,
+  waiters: [],
   reservations: [],
-  orders: DEMO_ORDERS,
+  orders: [],
   categories: [],
-  menuItems: DEMO_MENU_ITEMS,
-  kitchenTickets: DEMO_KITCHEN_TICKETS,
+  menuItems: [],
+  kitchenTickets: [],
   kitchenSyncedAtMs: Date.now(),
-  payments: DEMO_PAYMENTS,
-  cashSession: DEMO_CASH_SESSION,
+  payments: [],
+  cashSession: null,
   notifications: [],
-  selectedTableId: 'tbl-01',
-  waiterActiveTableId: 'tbl-05',
-  posActiveOrderId: 'ord-1040',
+  selectedTableId: null,
+  waiterActiveTableId: '',
+  posActiveOrderId: '',
   dbLoaded: false,
 
   authToken: null,
@@ -819,6 +810,12 @@ export const useRmsStore = create<RmsState>((set, get) => ({
           ? {
               ...kt,
               status: nextStatus,
+              prepStartedAtMs:
+                nextStatus === 'PREPARING'
+                  ? (kt.prepStartedAtMs ?? Date.now())
+                  : kt.prepStartedAtMs,
+              elapsedMinutes:
+                nextStatus === 'PREPARING' && !kt.prepStartedAtMs ? 0 : kt.elapsedMinutes,
               items:
                 nextStatus === 'READY' || nextStatus === 'SERVED'
                   ? kt.items.map((it) => ({ ...it, ready: true }))

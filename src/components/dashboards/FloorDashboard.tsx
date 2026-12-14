@@ -424,7 +424,9 @@ export const FloorDashboard: React.FC = () => {
                                       ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                                       : kitchenTiming.state === 'COOKING'
                                         ? 'bg-[#FF6B00]/15 text-[#FF6B00]'
-                                        : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400'
+                                        : kitchenTiming.state === 'QUEUED'
+                                          ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
+                                          : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400'
                                 )}
                               >
                                 {kitchenTiming.label}
@@ -577,7 +579,9 @@ export const FloorDashboard: React.FC = () => {
                                 ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                                 : selectedKitchenTiming.state === 'COOKING'
                                   ? 'bg-[#FF6B00]/15 text-[#FF6B00]'
-                                  : 'bg-neutral-200/70 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400'
+                                  : selectedKitchenTiming.state === 'QUEUED'
+                                    ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
+                                    : 'bg-neutral-200/70 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400'
                           )}
                         >
                           {selectedKitchenTiming.label}
@@ -601,7 +605,9 @@ export const FloorDashboard: React.FC = () => {
                                     ? 'text-emerald-500'
                                     : tt.state === 'COOKING'
                                       ? 'text-[#FF6B00]'
-                                      : 'text-neutral-400'
+                                      : tt.state === 'QUEUED'
+                                        ? 'text-sky-600 dark:text-sky-400'
+                                        : 'text-neutral-400'
                               )}
                             >
                               {tt.countdownLabel}

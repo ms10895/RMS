@@ -266,6 +266,7 @@ export interface KitchenTicket {
   priority: 'NORMAL' | 'HIGH' | 'RUSH';
   createdAt: string;
   createdAtMs?: number;
+  prepStartedAtMs?: number;
   elapsedMinutes: number;
   items: {
     id: string;
