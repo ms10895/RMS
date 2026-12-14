@@ -49,7 +49,9 @@ const updateTicketPrioritySchema = z.object({
 
 const fromPaisa = (paisa: number) => Math.round(paisa / 100);
 
-function parseSqliteTimestamp(value: string): { displayTime: string; elapsedMinutes: number } | null {
+function parseSqliteTimestamp(
+  value: string
+): { displayTime: string; elapsedMinutes: number; createdAtMs: number } | null {
   if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(value)) {
     return null;
   }
@@ -62,7 +64,7 @@ function parseSqliteTimestamp(value: string): { displayTime: string; elapsedMinu
     hour12: true,
     timeZone: 'Asia/Karachi',
   });
-  return { displayTime, elapsedMinutes };
+  return { displayTime, elapsedMinutes, createdAtMs: parsedMs };
 }
 
 function nextSequentialCode(
@@ -208,10 +210,12 @@ export function loadOrdersAndKitchenSnapshot(branchId = 'br-gulberg') {
     .prepare(
       `SELECT oi.id, oi.order_id, oi.product_id, oi.kitchen_ticket_id,
               oi.item_name, oi.variant_name, oi.station, oi.quantity,
-              oi.unit_price_paisa, oi.notes, oi.status, kt.ticket_number
+              oi.unit_price_paisa, oi.notes, oi.status, kt.ticket_number,
+              COALESCE(p.prep_minutes, 12) AS prep_minutes
        FROM order_items oi
        JOIN orders o ON o.id = oi.order_id
        LEFT JOIN kitchen_tickets kt ON kt.id = oi.kitchen_ticket_id
+       LEFT JOIN products p ON p.id = oi.product_id
        WHERE o.branch_id = ? AND o.deleted_at IS NULL
        ORDER BY oi.created_at, oi.id`
     )
@@ -228,6 +232,7 @@ export function loadOrdersAndKitchenSnapshot(branchId = 'br-gulberg') {
       notes: string | null;
       status: string;
       ticket_number: string | null;
+      prep_minutes: number;
     }[];
 
   const modRows = db
@@ -346,6 +351,7 @@ export function loadOrdersAndKitchenSnapshot(branchId = 'br-gulberg') {
       notes: oi.notes ?? undefined,
       ready: oi.status === 'READY' || oi.status === 'SERVED',
       station: oi.station,
+      prepMinutes: oi.prep_minutes,
     }));
 
     return {
@@ -360,6 +366,7 @@ export function loadOrdersAndKitchenSnapshot(branchId = 'br-gulberg') {
       status: kt.status,
       priority: kt.priority,
       createdAt: parsedTime ? parsedTime.displayTime : kt.created_at,
+      createdAtMs: parsedTime ? parsedTime.createdAtMs : undefined,
       elapsedMinutes: parsedTime ? parsedTime.elapsedMinutes : kt.elapsed_minutes,
       items,
     };

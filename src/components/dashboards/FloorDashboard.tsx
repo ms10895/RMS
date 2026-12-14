@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRightLeft,
   CalendarClock,
@@ -10,12 +10,14 @@ import {
   GitMerge,
   Plus,
   Sparkles,
+  Timer,
   UserCheck,
   Users,
   Utensils,
   XCircle,
 } from 'lucide-react';
 import { calculateBillBreakdown, formatPKR } from '../../lib/currency';
+import { computeTableKitchenTiming } from '../../lib/kitchenTiming';
 import { cn } from '../../lib/utils';
 import { useRmsStore } from '../../store/useRmsStore';
 import type { DiningArea, RestaurantTable, TableStatus } from '../../types/rms';
@@ -59,6 +61,9 @@ export const FloorDashboard: React.FC = () => {
     diningAreas,
     waiters,
     orders,
+    menuItems,
+    kitchenTickets,
+    kitchenSyncedAtMs,
     selectedTableId,
     selectTable,
     updateTableStatus,
@@ -73,6 +78,12 @@ export const FloorDashboard: React.FC = () => {
     fetchBootstrap,
     pushToast,
   } = useRmsStore();
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const [areaFilter, setAreaFilter] = useState<'ALL' | DiningArea>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | TableStatus>('ALL');
@@ -123,6 +134,18 @@ export const FloorDashboard: React.FC = () => {
   const selectedOrder = selectedTable?.activeOrderId
     ? orders.find((o) => o.id === selectedTable.activeOrderId)
     : undefined;
+
+  const selectedKitchenTiming = useMemo(() => {
+    if (!selectedTable) return null;
+    return computeTableKitchenTiming(
+      selectedTable,
+      selectedOrder,
+      kitchenTickets,
+      menuItems,
+      nowMs,
+      kitchenSyncedAtMs
+    );
+  }, [selectedTable, selectedOrder, kitchenTickets, menuItems, nowMs, kitchenSyncedAtMs]);
 
   const selectedBill = selectedOrder
     ? calculateBillBreakdown(
@@ -325,6 +348,14 @@ export const FloorDashboard: React.FC = () => {
                       order.serviceChargePercent
                     )
                   : null;
+                const kitchenTiming = computeTableKitchenTiming(
+                  table,
+                  order,
+                  kitchenTickets,
+                  menuItems,
+                  nowMs,
+                  kitchenSyncedAtMs
+                );
                 const meta = STATUS_META[table.status];
                 const isSelected = selectedTable?.id === table.id;
 
@@ -378,6 +409,28 @@ export const FloorDashboard: React.FC = () => {
                               {table.assignedWaiter ?? 'Unassigned'}
                             </span>
                           </div>
+                          {kitchenTiming && (
+                            <div className="flex items-center justify-between gap-2 pt-0.5">
+                              <span className="inline-flex items-center gap-1 text-neutral-500 dark:text-neutral-400">
+                                <Timer className="w-3 h-3" />
+                                <span>Kitchen</span>
+                              </span>
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono-tabular text-[11px] font-semibold',
+                                  kitchenTiming.state === 'DELAYED'
+                                    ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                                    : kitchenTiming.state === 'READY'
+                                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                      : kitchenTiming.state === 'COOKING'
+                                        ? 'bg-[#FF6B00]/15 text-[#FF6B00]'
+                                        : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400'
+                                )}
+                              >
+                                {kitchenTiming.label}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -507,6 +560,57 @@ export const FloorDashboard: React.FC = () => {
                       {selectedOrder.guestCount} guests
                     </span>
                   </div>
+
+                  {selectedKitchenTiming && (
+                    <div className="p-3 rounded-xl bg-[#F8F8F8] dark:bg-[#1A1A1A] border border-neutral-200/80 dark:border-neutral-800 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0A0A0A] dark:text-white">
+                          <ChefHat className="w-3.5 h-3.5 text-[#FF6B00]" />
+                          <span>Kitchen Remaining Time</span>
+                        </span>
+                        <span
+                          className={cn(
+                            'px-2 py-0.5 rounded-md font-mono-tabular text-xs font-bold',
+                            selectedKitchenTiming.state === 'DELAYED'
+                              ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                              : selectedKitchenTiming.state === 'READY'
+                                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                : selectedKitchenTiming.state === 'COOKING'
+                                  ? 'bg-[#FF6B00]/15 text-[#FF6B00]'
+                                  : 'bg-neutral-200/70 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400'
+                          )}
+                        >
+                          {selectedKitchenTiming.label}
+                        </span>
+                      </div>
+                      <div className="space-y-1">
+                        {selectedKitchenTiming.ticketTimings.map((tt) => (
+                          <div
+                            key={tt.ticket.id}
+                            className="flex items-center justify-between text-[11px] text-neutral-600 dark:text-neutral-400"
+                          >
+                            <span className="truncate">
+                              {tt.ticket.ticketNumber} · {tt.ticket.station} ({tt.ticket.status})
+                            </span>
+                            <span
+                              className={cn(
+                                'font-mono-tabular font-semibold shrink-0 ml-2',
+                                tt.state === 'DELAYED'
+                                  ? 'text-red-500'
+                                  : tt.state === 'READY'
+                                    ? 'text-emerald-500'
+                                    : tt.state === 'COOKING'
+                                      ? 'text-[#FF6B00]'
+                                      : 'text-neutral-400'
+                              )}
+                            >
+                              {tt.countdownLabel}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80 max-h-56 overflow-y-auto pr-1">
                     {selectedOrder.items.map((item) => (

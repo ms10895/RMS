@@ -265,6 +265,7 @@ export interface KitchenTicket {
   status: KitchenTicketStatus;
   priority: 'NORMAL' | 'HIGH' | 'RUSH';
   createdAt: string;
+  createdAtMs?: number;
   elapsedMinutes: number;
   items: {
     id: string;
@@ -275,6 +276,7 @@ export interface KitchenTicket {
     notes?: string;
     ready: boolean;
     station: KitchenStation;
+    prepMinutes?: number;
   }[];
 }
 

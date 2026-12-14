@@ -70,6 +70,7 @@ interface RmsState {
   categories: MenuCategoryRecord[];
   menuItems: MenuItem[];
   kitchenTickets: KitchenTicket[];
+  kitchenSyncedAtMs: number;
   payments: PaymentRecord[];
   cashSession: CashSessionSummary | null;
   notifications: NotificationItem[];
@@ -189,6 +190,7 @@ export const useRmsStore = create<RmsState>((set, get) => ({
   categories: [],
   menuItems: DEMO_MENU_ITEMS,
   kitchenTickets: DEMO_KITCHEN_TICKETS,
+  kitchenSyncedAtMs: Date.now(),
   payments: DEMO_PAYMENTS,
   cashSession: DEMO_CASH_SESSION,
   notifications: [],
@@ -505,6 +507,7 @@ export const useRmsStore = create<RmsState>((set, get) => ({
           menuItems: Array.isArray(data.menuItems) ? data.menuItems : s.menuItems,
           orders: nextOrders,
           kitchenTickets: nextTickets,
+          kitchenSyncedAtMs: Date.now(),
           payments: Array.isArray(data.payments) ? data.payments : s.payments,
           cashSession:
             data.cashSession !== undefined ? data.cashSession : s.cashSession,
